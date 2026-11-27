@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
         out=base/'context-result.json'
         t=Picker(cols=76,rows=30,config_dir=config,executable=EXE,extra_env=env,args=['--picker','--picker-result',str(out),'--picker-context',str(context)])
         try:
-            t.send('Doug');t.send(b'\r');t.expect('assignments are loading')
+            t.send('Doug');t.send(b'\r');t.expect('Pane assignments unavailable')
             t.send('1');assert not out.exists()
             context.write_text('pcl.duet.picker.context.v1\nready\t1\nslots\t1,2\n')
             t.send('2');assert result(t,out)['slot']==2

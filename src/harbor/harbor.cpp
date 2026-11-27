@@ -2699,7 +2699,7 @@ void Harbor::PickerDestinations()
     m_Options.push_back({"Place in " + std::to_string(slot), std::to_string(slot),
                         [this, slot] { CompletePicker("assign", slot); }});
   if (m_Picker.Hosted() && !ready)
-    m_Options.push_back({"Workspace assignments are loading", "Esc closes", [] {}});
+    m_Options.push_back({"Pane assignments unavailable", "Esc closes", [] {}});
   m_Dirty = true;
 }
 void Harbor::CompletePicker(const std::string& action, int slot)
