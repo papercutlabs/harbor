@@ -1,5 +1,6 @@
 #pragma once
 #include "format.h"
+#include "picker.h"
 #include "typing.h"
 #include "deskhost.h"
 #include "deskstrip.h"
@@ -34,9 +35,16 @@ public:
   // Shared-session window: per-view state slot (0 keeps the existing harbor-state file) and the
   // hook that hands the terminal to the session backend once an auth prompt has suspended ncurses.
   void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation);
+  void SetPicker(const HarborPickerOptions&);
+  std::string PickerResult() const;
   void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation, const std::string& p_Message = {});
 
 private:
+  HarborPickerOptions m_Picker;
+  std::string m_PickerConversation, m_PickerResult;
+  bool m_PickerLoaded = false;
+  void PickerDestinations();
+  void CompletePicker(const std::string&, int = 0);
   std::string StatePath() const;
   std::string LegacyStatePath() const;
   std::string StableStatePath() const;
@@ -264,7 +272,7 @@ private:
   void ResumeTerminal();
   void Actions(bool minimal = true, std::optional<std::pair<int, int>> anchor = {});
   void CloseMenu();
-  void Choose(int);
+  void Choose(int, bool mouse = false);
   void FilePicker(const std::string&);
   void RebuildFiles();
   bool AttachPreview(std::vector<std::string>);

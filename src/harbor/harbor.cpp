@@ -455,7 +455,7 @@ Harbor::Init()
 {
   HarborTrace::Event("ui.init.attempt");
   // SetSession selects the view slot before Init; classic Harbor keeps slot 0.
-  LoadState();
+  if (!m_Picker.Hosted()) LoadState();
   LoadAppearance();
   if (!m_InitialChat.empty())
   {
@@ -520,6 +520,14 @@ Harbor::Init()
   // Option descriptions use the muted foreground on the dialog and selection surfaces.
   pair(DialogMuted, 18, 25);
   pair(SelectedMuted, 18, 23);
+  if (m_Picker.enabled)
+  {
+    // The real terminal supplies the user's foreground and background.
+    for (const auto color : {Base, Muted, Accent, Dialog, DialogBorder, DialogMuted, Backdrop})
+      init_pair(color, -1, -1);
+    init_pair(Selected, -1, -1);
+    init_pair(SelectedMuted, -1, -1);
+  }
   // The new-message bar is dark bold text on the light accent; eight-colour terminals use black on cyan.
   init_pair(NoticeBar, COLORS >= 256 ? 16 : COLOR_BLACK, COLORS >= 256 ? 19 : COLOR_CYAN);
   if (!HarborInputStart())
@@ -542,6 +550,7 @@ Harbor::Init()
     {
       MessageCache::FetchContacts(p.first);
     }
+  if (m_Picker.enabled) ChatPicker();
 }
 void
 Harbor::FinishUiRoute(const std::string& error)
@@ -974,6 +983,7 @@ Harbor::LoadState()
 bool
 Harbor::SaveState(bool force)
 {
+  if (m_Picker.Hosted()) return true;
   std::map<std::string, Conversation> states = m_SavedStates;
   for (const auto& c : m_Chats)
   {
@@ -1200,8 +1210,9 @@ Harbor::SortChats()
             m_ChatOrder.end(),
             [&](const std::string& a, const std::string& b)
             {
-              return m_Chats[a].last != m_Chats[b].last ? m_Chats[a].last > m_Chats[b].last
-                                                        : m_Chats[a].name < m_Chats[b].name;
+              const auto first = m_Picker.enabled ? m_Chats[a].actualLast : m_Chats[a].last;
+              const auto second = m_Picker.enabled ? m_Chats[b].actualLast : m_Chats[b].last;
+              return first != second ? first > second : m_Chats[a].name < m_Chats[b].name;
             });
 }
 void
@@ -1342,6 +1353,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           Fetch(c);
       }
       SortChats();
+      if (n->success) m_PickerLoaded = true;
       if (n->success && getenv("DUET_HARBOR_CATALOGUE"))
       {
         m_CatalogueReadyProfiles.insert(p);
@@ -1352,9 +1364,9 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         if (m_InitialRouteUntil && m_Chats.count(m_InitialChat))
           OpenChat(m_InitialChat);
       }
-      else if (!m_RestoreChat.empty() && m_Chats.count(m_RestoreChat))
+      else if (!m_Picker.enabled && !m_RestoreChat.empty() && m_Chats.count(m_RestoreChat))
         OpenChat(m_RestoreChat);
-      else if (!m_DeskParked && m_Current.empty() && !m_ChatOrder.empty())
+      else if (!m_Picker.enabled && !m_DeskParked && m_Current.empty() && !m_ChatOrder.empty())
       {
         auto pending = m_RestoreChat;
         OpenChat(m_ChatOrder.front());
@@ -1709,7 +1721,8 @@ Harbor::Text(int y, int x, int width, const std::wstring& s, int color, bool bol
 {
   if (y < 0 || y >= m_H || x < 0 || x >= m_W || width < 1)
     return;
-  attrset(COLOR_PAIR(color) | (bold ? A_BOLD : 0));
+  attrset(COLOR_PAIR(color) | (bold ? A_BOLD : 0) |
+          (m_Picker.enabled && (color == Selected || color == SelectedMuted) ? A_REVERSE : 0));
   auto value = Pad(s, std::min(width, m_W - x));
   mvaddnwstr(y, x, value.c_str(), value.size());
 }
@@ -1897,7 +1910,7 @@ Harbor::Draw()
     m_Media->EndFrame();
     return;
   }
-  m_MainX = !UsesNativeDuetPicker() && m_W >= 100 ? 25 : 0;
+  m_MainX = !m_Picker.enabled && !UsesNativeDuetPicker() && m_W >= 100 ? 25 : 0;
   m_MainW = m_W - m_MainX;
   auto* c = Current();
   int textWidth = std::max(1, m_MainW - 11);
@@ -1923,6 +1936,13 @@ Harbor::Draw()
   erase();
   m_Hits.clear();
   m_CopyCells.clear();
+  if (m_Picker.enabled)
+  {
+    DrawMenu();
+    refresh();
+    m_Media->EndFrame();
+    return;
+  }
   // The current chat is the first row; only a not-yet-connected state takes space on the account row.
   const int titleHint = m_CommandHint == 0 ? 17 : 0;
   Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, c ? W(c->name) : L"Connecting…", Accent, true);
@@ -2646,13 +2666,66 @@ Harbor::CloseMenu()
   m_Dirty = true;
 }
 void
-Harbor::Choose(int index)
+Harbor::Choose(int index, bool mouse)
 {
   if (index < 0 || index >= int(m_Options.size()))
     return;
+  if (m_Picker.enabled && m_Menu == "chats")
+  {
+    m_PickerConversation = m_Options[index].key;
+    if (mouse) CompletePicker("float");
+    else PickerDestinations();
+    return;
+  }
   auto run = m_Options[index].run;
   run();
   m_Dirty = true;
+}
+void
+Harbor::SetPicker(const HarborPickerOptions& picker)
+{
+  m_Picker = picker;
+  m_PickerResult = "{\"schema\":\"pcl.duet.picker-result.v1\",\"action\":\"cancel\"}";
+}
+std::string Harbor::PickerResult() const { return m_PickerResult; }
+void Harbor::PickerDestinations()
+{
+  m_Menu = "picker-destination";
+  m_Options.clear(); m_Option = m_MenuOffset = 0;
+  m_Options.push_back({m_Picker.Hosted() ? "Open floating conversation" : "Open conversation", "Enter",
+                      [this] { CompletePicker("float"); }});
+  bool ready = false;
+  for (const auto slot : m_Picker.AvailableSlots(ready))
+    m_Options.push_back({"Place in " + std::to_string(slot), std::to_string(slot),
+                        [this, slot] { CompletePicker("assign", slot); }});
+  if (m_Picker.Hosted() && !ready)
+    m_Options.push_back({"Workspace assignments are loading", "Esc closes", [] {}});
+  m_Dirty = true;
+}
+void Harbor::CompletePicker(const std::string& action, int slot)
+{
+  const auto found = m_Chats.find(m_PickerConversation);
+  if (found == m_Chats.end()) return;
+  if (action == "assign")
+  {
+    bool ready = false;
+    if (!m_Picker.AvailableSlots(ready).count(slot) || !ready) { PickerDestinations(); return; }
+  }
+  const auto& c = found->second;
+  if (!m_Picker.Hosted())
+  {
+    const auto key = m_PickerConversation;
+    m_Picker.enabled = false;
+    CloseMenu(); OpenChat(key); return;
+  }
+  const auto chat = TelegramForum::ChatNumber(c.id);
+  const auto topic = TelegramForum::TopicNumber(c.id);
+  if (!chat) return;
+  m_PickerResult = "{\"schema\":\"pcl.duet.picker-result.v1\",\"action\":" + HarborTrace::Quote(action) +
+    ",\"chatID\":" + HarborTrace::Quote(std::to_string(chat)) + ",\"topicID\":" + std::to_string(topic) +
+    ",\"profileID\":" + HarborTrace::Quote(getenv("DUET_HARBOR_CATALOGUE") ? HarborRoute::DuetProfile(c.profile) : c.profile) +
+    ",\"title\":" + HarborTrace::Quote(c.name) + ",\"slot\":" + std::to_string(slot) + "}";
+  m_Running = false;
 }
 void
 Harbor::ChatPicker(bool forward)
@@ -4489,12 +4562,16 @@ Harbor::DrawMenu()
   int x = m_MainX + (m_MainW - width) / 2;
   int y =
     4 + (m_AnimatedUntil ? std::max(0, int((m_AnimatedUntil - TimeUtil::GetCurrentTimeMSec()) / 40)) : 0);
-  int stride = compact ? 1 : 2;
-  int maxItems = std::max(1, std::min(picker ? 8 : 1000, (m_H - 10) / stride));
+  int stride = m_Picker.enabled && picker ? 1 + m_Picker.previewLines : compact ? 1 : 2;
+  int maxItems = std::max(1, std::min(picker && !m_Picker.enabled ? 8 : 1000, (m_H - 10) / stride));
   int extra = (m_Menu == "attachments" || m_Menu == "preview") ? std::min(12, m_H / 3) : 0;
   int captionHeight = m_Menu == "attachments" ? 4 : 0;
   int optionsHeight = std::min(maxItems, int(m_Options.size())) * stride;
   int height = std::min(m_H - 5, (picker ? 8 : 5) + optionsHeight + extra + captionHeight + 2);
+  if (m_Picker.enabled)
+  {
+    x = 0; y = 0; width = m_W; height = m_H;
+  }
   if (m_MessageMenuAnchor && (m_Menu == "actions" || m_Menu == "message-tools"))
   {
     x = std::clamp(m_MessageMenuAnchor->first, m_MainX, m_W - width);
@@ -4526,6 +4603,7 @@ Harbor::DrawMenu()
   std::string title = m_Menu == "settings"        ? "Settings"
                       : m_Menu == "appearance"      ? "Appearance"
                       : m_Menu == "chats"           ? "Find a conversation"
+                      : m_Menu == "picker-destination" ? "Open conversation"
                       : m_Menu == "forward"       ? "Forward to…"
                       : m_Menu == "actions"       ? "Message actions"
                       : m_Menu == "message-tools" ? "Message tools"
@@ -4613,20 +4691,28 @@ Harbor::DrawMenu()
       int reserve = std::max(7, Width(right));
       int room = std::max(1, width - 6 - reserve);
       Text(row, x + 2, room, label, color, true);
-      if (width >= 60 && room - Width(label) >= 14 && !m_Options[i].preview.empty())
+      if (!m_Picker.enabled && width >= 60 && room - Width(label) >= 14 && !m_Options[i].preview.empty())
         Text(row, x + 4 + Width(label), room - Width(label) - 2, W(m_Options[i].preview), quiet);
       Text(row, x + width - 2 - reserve, reserve, right, quiet);
+      if (m_Picker.enabled)
+      {
+        const auto preview = Layout(W(m_Options[i].preview), std::max(1, width - 8));
+        for (int line = 0; line < m_Picker.previewLines; ++line)
+          Text(row + 1 + line, x + 4, width - 6,
+               line < int(preview.lines.size()) ? preview.lines[line] : L"", quiet);
+      }
     }
     else
       Text(row, x + 2, width - 4, label, color, true);
     if (!compact)
       Text(row + 1, x + 4, width - 6, W(m_Options[i].hint), quiet);
-    m_Hits.push_back({ row, x + 2, width - 4, "option", std::to_string(i) });
+    for (int line = row; line < row + stride; ++line)
+      m_Hits.push_back({ line, x + 2, width - 4, "option", std::to_string(i) });
   }
   Text(y + height - 2,
        x + 2,
        width - 4,
-       m_Options.empty() ? L"No matches · Esc back" : L"↑↓ · Enter select · Esc close",
+       m_Options.empty() ? (m_Picker.enabled && !m_PickerLoaded ? L"Loading conversations… · Esc close" : L"No matches · Esc close") : L"↑↓ · Enter select · Esc close",
        Dialog);
   if (captionY >= 0)
   {
@@ -4655,6 +4741,10 @@ Harbor::KeyPress(wint_t k)
     m_MouseDown = m_MouseDragging = m_HasSelection = false;
     if (k == 27)
       return;
+  }
+  if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
+  {
+    CompletePicker("assign", k - '0'); return;
   }
   if (!m_KeyIsSpecial && k >= 32 && k != 127)
   {
@@ -4784,6 +4874,7 @@ Harbor::KeyPress(wint_t k)
       return;
     if (k == 27)
     {
+      if (m_Picker.enabled) { m_Running = false; return; }
       CloseMenu();
       return;
     }
@@ -5333,7 +5424,7 @@ Harbor::Mouse(const MEVENT& e, bool wheelDown, int wheelTicks)
     else if (hit.type == "chat")
       OpenChat(hit.value);
     else if (hit.type == "option")
-      Choose(std::stoi(hit.value));
+      Choose(std::stoi(hit.value), true);
     else if (hit.type == "reply-quote" && c)
     {
       m_Browse = false;
@@ -5424,6 +5515,9 @@ Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::s
 {
   m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation);
 }
+void
+Ui::SetPicker(const HarborPickerOptions& picker) { m_Harbor->SetPicker(picker); }
+std::string Ui::PickerResult() const { return m_Harbor->PickerResult(); }
 void
 Ui::SetInitialChat(const std::string& profile, const std::string& conversation, const std::string& message)
 {

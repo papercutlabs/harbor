@@ -53,6 +53,7 @@
 
 #ifdef HARBOR_BUILD
 #include "harbor/demoprotocol.h"
+#include "harbor/picker.h"
 #include "harbor/update.h"
 #include "harbor/restart.h"
 #include "harbor/session.h"
@@ -61,7 +62,7 @@
 #include "harbor/launchroute.h"
 #include "harbor/uicontrol.h"
 static bool harborDemo = false;
-static int RunHarborWindow(const std::vector<std::string>& p_Args, const HarborRoute::Target& p_Target);
+static int RunHarborWindow(const std::vector<std::string>& p_Args, const HarborRoute::Target& p_Target, const HarborPickerOptions& p_Picker);
 static bool IsUiInspection(const std::string& arg)
 {
   return arg == "--inspect-ui" || arg == "--inspect-window";
@@ -209,6 +210,7 @@ static int ApplicationMain(int argc, char* argv[])
   }
   std::vector<std::string> windowArgs; // forwarded to a spawned backend and to a restart
   HarborRoute::Target initialTarget;
+  HarborPickerOptions picker;
   std::string resolveLink, resolveUsername, resolveProfile;
   std::string targetSurface, targetPid, uiAction, uiToken;
   bool showHelp = false, showVersion = false, isExport = false, setupOnly = false;
@@ -232,6 +234,22 @@ static int ApplicationMain(int argc, char* argv[])
       FileUtil::SetApplicationDir(*it);
     }
 #ifdef HARBOR_BUILD
+    else if (*it == "--picker") picker.enabled = true;
+    else if (*it == "--picker-result" || *it == "--picker-context" || *it == "--picker-slots" || *it == "--picker-preview-lines")
+    {
+      const auto flag = *it;
+      if (std::distance(it + 1, args.end()) <= 0) { std::cerr << flag << " requires a value.\n"; return 1; }
+      const auto value = *++it;
+      try
+      {
+        if (flag == "--picker-result") picker.result = value;
+        else if (flag == "--picker-context") picker.context = value;
+        else if (flag == "--picker-slots") picker.slots = HarborPickerOptions::Slots(value);
+        else if (value == "1" || value == "2") picker.previewLines = value[0] - '0';
+        else throw std::invalid_argument("--picker-preview-lines must be 1 or 2.");
+      }
+      catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    }
     else if (*it == "--resolve-telegram-link" || *it == "--resolve-telegram-username" || *it == "--resolve-profile")
     {
       const auto flag = *it;
@@ -358,6 +376,10 @@ static int ApplicationMain(int argc, char* argv[])
   if (showVersion) { ShowVersion(); return 0; }
   if (!resolveProfile.empty() && resolveLink.empty() && resolveUsername.empty())
   { std::cerr << "--resolve-profile requires --resolve-telegram-link or --resolve-telegram-username.\n"; return 1; }
+  try { picker.Validate(); }
+  catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+  if (picker.enabled && (checkSession || sessionBackend || isSetup || isRemove || isKeyDump || isExport || initialTarget.Present() || !uiAction.empty() || !resolveLink.empty() || !resolveUsername.empty()))
+  { std::cerr << "--picker applies to an ordinary Harbor window; choose one startup operation.\n"; return 1; }
   try { HarborRoute::Validate(initialTarget); }
   catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
   if (checkSession)
@@ -427,7 +449,7 @@ static int ApplicationMain(int argc, char* argv[])
     backendArgs.push_back("-d");
     backendArgs.push_back(FileUtil::GetApplicationDir());
     backendArgs.insert(backendArgs.end(), windowArgs.begin(), windowArgs.end());
-    return RunHarborWindow(backendArgs, initialTarget);
+    return RunHarborWindow(backendArgs, initialTarget, picker);
   }
 #endif
 
@@ -1028,6 +1050,11 @@ void ShowHelp()
   std::cout << "Harbor — a Telegram TUI built on nchat\n\n"
     "Usage: harbor [--demo | -s | --setup-only | -d DIR | --version | --check-session]\n\n"
     "  --demo     isolated offline demo account\n"
+    "  --picker   open the real conversation picker directly; Enter then Enter opens locally\n"
+    "  --picker-result FILE  return a float/assign/cancel JSON action to a fresh absolute file\n"
+    "  --picker-slots 1,2    caller-provided pane actions (requires --picker-result)\n"
+    "  --picker-context FILE  app-owned live slot context for this invocation\n"
+    "  --picker-preview-lines 1|2  message preview lines in picker mode\n"
     "  --setup-only   save the new account and exit before opening a window\n"
     "  --check-session   read-only startup check for the selected -d/--demo directory\n"
     "                    exit 0 if absent or compatible; 1 with the session error otherwise\n"
@@ -1160,7 +1187,7 @@ void ShowVersion()
 // One Harbor window: the ordinary UI, attached to the directory's shared session backend. It
 // skips the native initialisers and cleanup (log, config, cache, temp, profiles) that only the
 // backend may run.
-static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const HarborRoute::Target& p_Target)
+static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const HarborRoute::Target& p_Target, const HarborPickerOptions& p_Picker)
 {
   const std::string appDir = FileUtil::GetApplicationDir();
   AppUtil::InitTerminateSignalHandler();
@@ -1203,6 +1230,7 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
   HarborTrace::Event("window.ready", {{"slot", std::to_string(slot)}, {"profiles", std::to_string(attachment.profiles.size())}});
   auto connection = std::make_shared<HarborSession::Connection>(attachment.fd, attachment.pending, attachment.connectionId);
   std::shared_ptr<Ui> ui = std::make_shared<Ui>();
+  ui->SetPicker(p_Picker);
   ui->SetSession(slot, [connection] { connection->Lent(); }, attachment.generation);
   if (p_Target.Present()) ui->SetInitialChat(initialProfile, p_Target.conversation, p_Target.message);
   std::function<void(std::shared_ptr<ServiceMessage>)> messageHandler =
@@ -1225,6 +1253,7 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
   // and writes this slot. This also covers restart and caught termination signals.
   connection->Stop();
   ui->Cleanup();
+  const auto pickerResult = ui->PickerResult();
   const bool ended = connection->Ended();
   const std::string reason = connection->EndReason();
   ui.reset();
@@ -1257,6 +1286,12 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
     HarborTrace::Os("process.restart.failed", errno);
     std::cerr << "Could not restart Harbor. Your draft was saved; run harbor again.\n";
     return 1;
+  }
+  if (p_Picker.Hosted() && !ended && !AppUtil::IsTerminateRequested())
+  {
+    std::string error;
+    if (!p_Picker.Publish(pickerResult + "\n", error))
+    { std::cerr << "Could not publish picker result: " << error << ". Choose a fresh output file.\n"; return 1; }
   }
   return ended ? 1 : 0;
 }
