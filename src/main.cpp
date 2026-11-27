@@ -211,7 +211,7 @@ static int ApplicationMain(int argc, char* argv[])
   HarborRoute::Target initialTarget;
   std::string resolveLink, resolveUsername, resolveProfile;
   std::string targetSurface, targetPid, uiAction, uiToken;
-  bool showHelp = false, showVersion = false, isExport = false;
+  bool showHelp = false, showVersion = false, isExport = false, setupOnly = false;
 #endif
   for (auto it = args.begin(); it != args.end(); ++it)
   {
@@ -302,6 +302,13 @@ static int ApplicationMain(int argc, char* argv[])
     {
       isSetup = true;
     }
+#ifdef HARBOR_BUILD
+    else if (*it == "--setup-only")
+    {
+      isSetup = true;
+      setupOnly = true;
+    }
+#endif
     else if ((*it == "-v") || (*it == "--version"))
     {
 #ifdef HARBOR_BUILD
@@ -441,6 +448,16 @@ static int ApplicationMain(int argc, char* argv[])
   {
 #ifdef HARBOR_BUILD
     HarborTrace::Os("directory.lock.failed", dirLock->Error(), {{"operation", dirLock->Operation()}});
+    if (std::string(dirLock->Operation()) == "flock" && dirLock->Error() == EWOULDBLOCK)
+    {
+      const char* busy = sessionBackend
+        ? "Harbor's profile is already open outside its shared session. Finish or close the original "
+          "setup view, then open this chat again. Existing drafts are retained."
+        : "Harbor is already using this profile. Return to your existing chats.";
+      HarborSession::FailBackend(sessionFd, busy);
+      std::cerr << busy << '\n';
+      return 73;
+    }
     HarborSession::FailBackend(sessionFd, "Harbor could not lock its configuration directory (" + std::string(dirLock->Operation()) +
       "): " + std::strerror(dirLock->Error()) + ".");
 #endif
@@ -506,6 +523,18 @@ static int ApplicationMain(int argc, char* argv[])
   // Init profiles dir
   Profiles::Init();
 #ifdef HARBOR_BUILD
+  if (setupOnly && !harborDemo)
+  {
+    const auto factories = GetProtocolFactorys();
+    for (const auto& profile : FileUtil::ListDirNames(FileUtil::GetApplicationDir() + "/profiles"))
+      for (const auto& factory : factories)
+        if (profile.rfind(factory->GetName() + "_", 0) == 0)
+        {
+          // Connect already has an account. Do not run interactive setup over it.
+          Profiles::Cleanup();
+          return 0;
+        }
+  }
   if (harborDemo)
     FileUtil::MkDir(FileUtil::GetApplicationDir() + "/profiles/HarborDemo_local");
 #endif
@@ -571,6 +600,20 @@ static int ApplicationMain(int argc, char* argv[])
   if (isSetup)
   {
     setupProtocol = SetupProfile();
+#ifdef HARBOR_BUILD
+    if (setupOnly && setupProtocol)
+    {
+      // Setup has already shut down the provider and saved the authorization.
+      // Return before entering a standalone UI that would keep these locks.
+      setupProtocol.reset();
+      MessageCache::Cleanup();
+      DebugInfo::Cleanup();
+      AppConfig::Cleanup();
+      Profiles::Cleanup();
+      Log::Cleanup(isLogdumpEnabled);
+      return 0;
+    }
+#endif
     if (!setupProtocol)
     {
       MessageCache::Cleanup();
@@ -974,8 +1017,9 @@ void ShowHelp()
 {
 #ifdef HARBOR_BUILD
   std::cout << "Harbor — a Telegram TUI built on nchat\n\n"
-    "Usage: harbor [--demo | -s | -d DIR | --version | --check-session]\n\n"
+    "Usage: harbor [--demo | -s | --setup-only | -d DIR | --version | --check-session]\n\n"
     "  --demo     isolated offline demo account\n"
+    "  --setup-only   save the new account and exit before opening a window\n"
     "  --check-session   read-only startup check for the selected -d/--demo directory\n"
     "                    exit 0 if absent or compatible; 1 with the session error otherwise\n"
     "                    two-second connect/welcome limit; no backend start or config writes\n"
@@ -1121,6 +1165,8 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
   {
     HarborTrace::Event("window.attach.failed");
     std::cerr << attachment.error << "\n";
+    if (attachment.error.rfind("Harbor's profile is already open outside its shared session.", 0) == 0) return 73;
+    if (attachment.error == "No profiles setup, exiting.") return 78;
     return 1;
   }
   if (attachment.profiles.empty())
