@@ -197,10 +197,17 @@ NoSigPipe(int fd)
 }
 
 std::string
+SessionVersion()
+{
+  // Keep the embedded app's version independent of standalone Harbor releases.
+  return std::string(HarborUpdate::Version()) + "+wire2";
+}
+
+std::string
 WelcomePayload(uint32_t connId, const std::vector<Profile>& profiles)
 {
   HarborWire::Writer w;
-  w.S(HarborUpdate::Version());
+  w.S(SessionVersion());
   w.U32(connId);
   w.U32((uint32_t)profiles.size());
   for (auto& p : profiles)
@@ -337,11 +344,10 @@ ReadWelcome(int fd, std::string& buf, Attachment& out, const Deadline* deadline 
     return false;
   }
   const std::string version = r.S();
-  if (r.ok && !CompatibleVersions(HarborUpdate::Version(), version))
+  if (r.ok && !CompatibleVersions(SessionVersion(), version))
   {
-    HarborTrace::Event("handshake.failed", {{"cause", "version_mismatch"}, {"expected_version", HarborUpdate::Version()}, {"peer_version", version.size() <= 24 && version.find_first_not_of("0123456789.") == std::string::npos ? version : "invalid"}});
-    out.error = "Harbor " + version + " is still running in other windows; this is Harbor " +
-                HarborUpdate::Version() + ". Close the other Harbor windows, then run harbor again.";
+    HarborTrace::Event("handshake.failed", {{"cause", "version_mismatch"}, {"expected_version", SessionVersion()}});
+    out.error = "A different Harbor build is still running in other windows. Close the other Harbor windows, then run harbor again.";
     return false;
   }
   out.connectionId = r.U32(); // ownership identity, no protocol change
@@ -920,7 +926,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
     switch (n->GetMessageType())
     {
       case ConnectNotifyType: case NewContactsNotifyType: case NewChatsNotifyType:
-      case NewMessagesNotifyType: case SendMessageNotifyType: case DeleteMessageNotifyType:
+      case NewMessagesNotifyType: case SendMessageNotifyType: case DeleteMessageNotifyType: case InboxReadNotifyType:
       case ReceiveTypingNotifyType: case NewMessageStatusNotifyType: case NewMessageFileNotifyType:
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
@@ -1175,6 +1181,9 @@ Backend::ReadPeer(const std::shared_ptr<Peer>& peer,
       const bool knownProfile = std::any_of(m_Profiles.begin(), m_Profiles.end(),
         [&](const Profile& p) { return p.id == profile; });
       if (!request || !knownProfile || (uint32_t)request->requestId == 0)
+      { peer->closing = true; return; }
+      if (request->GetMessageType() == MarkMessageReadRequestType &&
+          !HarborWire::SupportsInboxRead(profile))
       { peer->closing = true; return; }
       request->requestId = ((uint64_t)peer->id << 32) | (request->requestId & 0xffffffffULL);
       HarborTrace::Request("request.backend.received", request, peer->id, int(std::distance(m_Profiles.begin(), std::find_if(m_Profiles.begin(), m_Profiles.end(), [&](const Profile& p) { return p.id == profile; }))));

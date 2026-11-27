@@ -55,6 +55,8 @@ private:
   int m_SendCount = 0;
   std::thread m_LiveThread;
   std::atomic<bool> m_Stopping{ false };
+  std::atomic<int64_t> m_LiveReadId{ 0 };
+  std::map<std::string, int64_t> m_InboxCursor;
   std::map<std::string, std::vector<ChatMessage>> m_Messages;
   std::function<void(std::shared_ptr<ServiceMessage>)> m_Handler;
 };

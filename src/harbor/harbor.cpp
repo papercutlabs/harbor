@@ -90,6 +90,13 @@ Enabled(const char* setting)
   const char* value = getenv(setting);
   return value && std::string_view(value) == "1";
 }
+int64_t
+InboxMessageNumber(const ChatMessage& message)
+{
+  if (message.isOutgoing || message.isDeleted) return 0;
+  const auto id = StrUtil::NumFromHex<int64_t>(message.id);
+  return id > 0 && message.id == StrUtil::NumToHex(id) ? id : 0;
+}
 bool
 UsesNativeDuetPicker()
 {
@@ -806,7 +813,8 @@ Harbor::Run()
       if (now >= m_AnimatedUntil)
         m_AnimatedUntil = 0;
     }
-    if (m_Dirty && now - m_LastDraw >= 16)
+    ReadInput();
+    if (m_Running && m_Dirty && now - m_LastDraw >= 16)
     {
       Draw();
       // Measure the frame gap after rendering. A history frame can itself take
@@ -815,7 +823,6 @@ Harbor::Run()
       m_LastDraw = TimeUtil::GetCurrentTimeMSec();
       m_Dirty = false;
     }
-    ReadInput();
     if (m_Running && !AppUtil::IsTerminateRequested()) TryDeskUpdate();
   }
 }
@@ -1418,7 +1425,12 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       if (n->success && !n->cached && n->fromMsgId.empty())
         for (const auto& message : n->chatMessages)
           if (!message.isOutgoing && !message.isDeleted && !c.messages.count(message.id))
+          {
             c.typing.Complete(message.senderId, message.timeSent);
+            if (!n->requestId && HarborWire::SupportsInboxRead(p) &&
+                (!message.isRead || TelegramForum::TopicNumber(c.id) > 0))
+              c.latestLiveUnread = std::max(c.latestLiveUnread, InboxMessageNumber(message));
+          }
       Merge(c, n->chatMessages, !n->sequence);
       if (n->success)
         c.loaded = true;
@@ -1567,6 +1579,24 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         it->second.isRead = n->isRead;
       break;
     }
+    case InboxReadNotifyType:
+    {
+      const auto n = std::static_pointer_cast<InboxReadNotify>(e);
+      auto it = m_Chats.find(Key(p, n->chatId));
+      if (!n->success || it == m_Chats.end()) break;
+      auto& c = it->second;
+      if (n->requestId)
+        c.readAccepted = std::max(c.readAccepted, StrUtil::NumFromHex<int64_t>(n->msgId));
+      else if (n->inboxCursor > 0 && n->inboxCursor >= c.inboxCursor)
+      {
+        c.inboxCursor = n->inboxCursor;
+        // A recent provider snapshot can arrive after a newer inbound message.
+        const bool unread = n->unread || c.latestLiveUnread > c.inboxCursor;
+        if (c.unread != unread && getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+        c.unread = unread;
+      }
+      break;
+    }
     case ReceiveTypingNotifyType:
     {
       auto n = std::static_pointer_cast<ReceiveTypingNotify>(e);
@@ -1584,6 +1614,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           break;
         }
         m_AuthOwner = p;
+        m_TerminalFocused = false;
         HarborInputStop();
         endwin();
         if (m_HaveInitialTerminalMode) tcsetattr(STDIN_FILENO, TCSANOW, &m_InitialTerminalMode);
@@ -1681,7 +1712,10 @@ Harbor::OpenChat(const std::string& key)
       DropDetached(*previous);
   }
   if (m_Current != key)
+  {
     m_Search = m_Reactions = Pending();
+    ++m_ReadFocus;
+  }
   const bool restoreBrowse = !m_RestoreChat.empty() && m_RestoreChat == key && m_RestoreBrowse;
   if (m_RestoreChat == key) m_RestoreBrowse = false;
   m_DeskParked = false;
@@ -1978,6 +2012,10 @@ Harbor::Draw()
     }
   }
   BuildRows();
+  int64_t visibleInbox = 0;
+  const bool readVisible = c && m_TerminalFocused && HarborWire::SupportsInboxRead(c->profile) && m_Menu.empty() &&
+                           !m_PreviewActive && !m_InDeskView && !m_InColdDeskView && !m_DeskParked &&
+                           !m_AuthSuspended && m_AuthOwner.empty() && !m_ControlPending && m_InitialChat.empty();
   if (c)
   {
     int visible = std::max(1, m_Bottom - m_Top);
@@ -2028,6 +2066,8 @@ Harbor::Draw()
       if (!row.id.empty())
       {
         auto& message = c->messages[row.id];
+        if (readVisible && !row.text.empty() && !c->detached.count(row.id))
+          visibleInbox = std::max(visibleInbox, InboxMessageNumber(message));
         if (!message.fileInfo.empty())
         {
           auto file = ProtocolUtil::FileInfoFromHex(message.fileInfo);
@@ -2324,9 +2364,19 @@ Harbor::Draw()
   }
   else if (m_Menu.empty())
     curs_set(0);
-  refresh();
+  const bool rendered = refresh() != ERR;
   SetTitle(c ? c->name : "Harbor");
   m_Media->EndFrame();
+  if (rendered && visibleInbox > 0 && visibleInbox > std::max(c->readAccepted, c->inboxCursor) &&
+      (visibleInbox > c->readAttempted || c->readFocus != m_ReadFocus))
+  {
+    c->readAttempted = visibleInbox;
+    c->readFocus = m_ReadFocus;
+    auto request = std::make_shared<MarkMessageReadRequest>();
+    request->chatId = c->id;
+    request->msgId = StrUtil::NumToHex(visibleInbox);
+    Request(c->profile, request);
+  }
 }
 // The terminal title (OSC 2) names the current chat on this UI's own terminal and is written only when it changes.
 std::string
@@ -3116,6 +3166,7 @@ Harbor::SuspendTerminal()
 {
   HarborTrace::Event("terminal.suspend");
   SaveState();
+  m_TerminalFocused = false;
   // As for a login UI: the child owns stdin until it ends, so the reader is stopped and joined, not left to race it.
   HarborInputStop();
   m_Media->Stop();
@@ -3216,6 +3267,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
     // Harbor still owns input during preparation. Launch typeahead cannot become a draft or Desk action.
     const auto event = HarborInputPoll(0);
     if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();
+    if (event.kind == 5 && event.code == 0) m_TerminalFocused = false;
     if (event.kind >= 1 && event.kind <= 4 && (event.kind != 4 || event.action != 3)) m_PreviewActive = false; // deliberate key, paste or mouse input returns to Harbor
     const bool cancel = m_ControlPending || AppUtil::IsTerminateRequested() || event.kind == -1 || (event.kind == 1 && (event.code == 27 || event.code == 3 || (event.code == 'c' && (event.mods & 4))));
     free(event.text);
@@ -3231,6 +3283,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
     return false;
   }
   SaveState();
+  m_TerminalFocused = false;
   HarborInputStop(); // joined before the private yield permits Office to acquire its dedicated tty reader
   m_Media->Stop(); m_Media->ClearGraphics();
   struct sigaction ignore = {}, oldInt = {}, oldQuit = {}, oldTstp = {};
@@ -5104,8 +5157,19 @@ Harbor::ReadInput()
     m_Dirty = true;
   }
   auto event = HarborInputPoll(20);
-  if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();
-  if (event.kind >= 1 && event.kind <= 4 && (event.kind != 4 || event.action != 3)) m_PreviewActive = false; // deliberate key, paste or mouse input returns to Harbor
+  if (event.kind > 0 && (event.kind != 5 || event.code != 0)) m_LastInput = HarborDeskUpdate::Now();
+  const bool interaction = (event.kind >= 1 && event.kind <= 3) || (event.kind == 4 && event.action == 1);
+  if (event.kind >= 1 && event.kind <= 4 && (event.kind != 4 || event.action != 3)) m_PreviewActive = false;
+  if (event.kind == 5 || interaction)
+  {
+    const bool focused = interaction || event.code != 0;
+    if (m_TerminalFocused != focused)
+    {
+      m_TerminalFocused = focused;
+      if (focused) ++m_ReadFocus;
+      m_Dirty = true;
+    }
+  }
   if (event.kind == -1)
     m_Running = false;
   else if (event.kind == 2)

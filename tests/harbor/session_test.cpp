@@ -103,6 +103,9 @@ Requests()
   auto current = std::make_shared<SetCurrentChatRequest>();
   current->chatId = "c";
   out.push_back(current);
+  auto read = std::make_shared<MarkMessageReadRequest>();
+  read->chatId = "c#1"; read->msgId = "42";
+  out.push_back(read);
   auto available = std::make_shared<GetAvailableReactionsRequest>();
   available->chatId = "c"; available->msgId = "m";
   out.push_back(available);
@@ -152,6 +155,9 @@ Notifies()
   auto read = std::make_shared<NewMessageStatusNotify>(p);
   read->chatId = "c"; read->msgId = "m"; read->isRead = true;
   out.push_back(read);
+  auto inbox = std::make_shared<InboxReadNotify>(p);
+  inbox->chatId = "c#1"; inbox->msgId = "42"; inbox->success = true; inbox->inboxCursor = 42; inbox->unread = true;
+  out.push_back(inbox);
   auto file = std::make_shared<NewMessageFileNotify>(p);
   file->chatId = "c"; file->msgId = "m"; file->fileInfo = "hex"; file->downloadFileAction = DownloadFileActionSave;
   out.push_back(file);
@@ -192,6 +198,7 @@ static void RequestFields(const std::shared_ptr<RequestMessage>& original, const
     REQUEST(SetStatusRequest) SAME(isOnline); break; }
     REQUEST(DownloadFileRequest) SAME(chatId); SAME(msgId); SAME(fileId); SAME(downloadFileAction); break; }
     REQUEST(SetCurrentChatRequest) SAME(chatId); break; }
+    REQUEST(MarkMessageReadRequest) SAME(chatId); SAME(msgId); SAME(senderId); SAME(readAllReactions); break; }
     REQUEST(GetAvailableReactionsRequest) SAME(chatId); SAME(msgId); break; }
     REQUEST(SendReactionRequest) SAME(chatId); SAME(senderId); SAME(msgId); SAME(emoji); SAME(prevEmoji); break; }
     REQUEST(SearchMessagesRequest) SAME(chatId); SAME(query); SAME(pinned); SAME(limit); SAME(token); break; }
@@ -226,6 +233,7 @@ static void NotifyFields(const std::shared_ptr<ServiceMessage>& original, const 
     NOTIFY(DeleteMessageNotify) SAME(success); SAME(chatId); SAME(msgId); SAME(isOutgoing); break; }
     NOTIFY(ReceiveTypingNotify) SAME(chatId); SAME(userId); SAME(isTyping); break; }
     NOTIFY(NewMessageStatusNotify) SAME(chatId); SAME(msgId); SAME(isRead); break; }
+    NOTIFY(InboxReadNotify) SAME(chatId); SAME(msgId); SAME(success); SAME(inboxCursor); SAME(unread); break; }
     NOTIFY(NewMessageFileNotify) SAME(chatId); SAME(msgId); SAME(fileInfo); SAME(downloadFileAction); break; }
     case RequestAppExitNotifyType: break;
     NOTIFY(NewMessageReactionsNotify)
@@ -261,7 +269,7 @@ CodecTests()
     assert(!DecodeRequest(a + '\0'));
     ++requests;
   }
-  assert(requests == 14);
+  assert(requests == 15);
   for (auto& n : Notifies())
   {
     std::string a, b;
@@ -276,7 +284,7 @@ CodecTests()
     assert(!DecodeNotify(a + '\0'));
     ++notifies;
   }
-  assert(notifies == 14);
+  assert(notifies == 15);
 
   // Explicit rich, quote, file and reaction fields survive.
   auto send = std::static_pointer_cast<SendMessageRequest>(Requests()[4]);
@@ -347,7 +355,7 @@ CodecTests()
   // A partial frame waits for more bytes.
   std::string partial = Frame(KindEvent, "abc").substr(0, 6);
   assert(NextFrame(partial, kind, payload, have) && !have);
-  std::cout << "codec: 13 requests, 13 wire notifies + local UI control, faults and large page ok\n";
+  std::cout << "codec: " << requests << " requests, " << notifies << " wire notifies + local UI control, faults and large page ok\n";
 }
 
 static void

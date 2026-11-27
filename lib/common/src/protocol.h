@@ -132,6 +132,7 @@ enum MessageType
   SearchMessagesNotifyType,
   ResolveTelegramLinkRequestType,
   ResolveTelegramLinkNotifyType,
+  InboxReadNotifyType,
 };
 
 struct ContactInfo
@@ -572,6 +573,20 @@ public:
   bool success = false;
   std::string chatId;
   std::string msgId;
+};
+
+class InboxReadNotify : public ServiceMessage
+{
+public:
+  explicit InboxReadNotify(const std::string& p_ProfileId) : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return InboxReadNotifyType; }
+  bool success = false;
+  std::string chatId;
+  std::string msgId;
+  // A provider snapshot carries the exact route's inbox cursor and unread state.
+  // The request acknowledgement alone does not change unread state.
+  int64_t inboxCursor = 0;
+  bool unread = false;
 };
 
 class DeleteMessageNotify : public ServiceMessage

@@ -138,6 +138,7 @@ private:
   std::set<std::pair<int64_t, uint64_t>> m_TopicsFetching;
   std::map<std::pair<int64_t, uint64_t>, std::set<std::tuple<int32_t, int64_t, int32_t>>> m_TopicOffsets;
   void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0, uint64_t requestId = 0);
+  void ReadVisibleMessage(const MarkMessageReadRequest& request);
   std::string MessageChatId(const td::td_api::message& message);
   std::map<std::pair<std::string, std::string>, std::string> m_MessageTopics;
   template<class T> void TopicUpdate(std::shared_ptr<ServiceMessage> event)
@@ -1236,6 +1237,11 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
         LOG_DEBUG("Mark message read");
         std::shared_ptr<MarkMessageReadRequest> markMessageReadRequest =
           std::static_pointer_cast<MarkMessageReadRequest>(p_RequestMessage);
+        if (markMessageReadRequest->requestId != 0)
+        {
+          ReadVisibleMessage(*markMessageReadRequest);
+          break;
+        }
         int64_t chatId = ChatNumber(markMessageReadRequest->chatId);
 
         if (IsSponsoredMessageId(markMessageReadRequest->msgId))
@@ -4187,6 +4193,92 @@ std::string TgChat::Impl::MessageChatId(const td::td_api::message& message)
     return id;
   }
   return parent;
+}
+
+void TgChat::Impl::ReadVisibleMessage(const MarkMessageReadRequest& request)
+{
+  auto reply = std::make_shared<InboxReadNotify>(m_ProfileId);
+  reply->requestId = request.requestId;
+  reply->chatId = request.chatId;
+  reply->msgId = request.msgId;
+  const int64_t chat = ChatNumber(request.chatId);
+  const int32_t topic = TopicNumber(request.chatId);
+  const auto id = StrUtil::NumFromHex<int64_t>(request.msgId);
+  if (chat == 0 || id <= 0 || request.msgId != StrUtil::NumToHex(id) ||
+      request.chatId != (topic ? ConversationId(chat, topic) : StrUtil::NumToHex(chat)))
+  {
+    CallMessageHandler(reply);
+    return;
+  }
+
+  // TDLib infers the forum topic from the message, so verify the displayed route first.
+  SendQuery(td::td_api::make_object<td::td_api::getMessage>(chat, id),
+            [this, reply, chat, topic, id](Object object)
+  {
+    if (object->get_id() != td::td_api::message::ID)
+    {
+      CallMessageHandler(reply);
+      return;
+    }
+    auto message = td::move_tl_object_as<td::td_api::message>(object);
+    if (message->is_outgoing_ || message->id_ != id || MessageChatId(*message) != reply->chatId)
+    {
+      CallMessageHandler(reply);
+      return;
+    }
+
+    auto view = td::td_api::make_object<td::td_api::viewMessages>();
+    view->chat_id_ = chat;
+    view->message_ids_ = { id };
+    view->force_read_ = true;
+    if (topic)
+      view->source_ = td::td_api::make_object<td::td_api::messageSourceForumTopicHistory>();
+    else
+      view->source_ = td::td_api::make_object<td::td_api::messageSourceChatHistory>();
+    SendQuery(std::move(view), [this, reply, chat, topic, id](Object result)
+    {
+      if (result->get_id() != td::td_api::ok::ID)
+      {
+        CallMessageHandler(reply);
+        return;
+      }
+      // An OK only accepts the view. Take the exact inbox snapshot before changing badges.
+      auto snapshot = [this, reply, id](int64_t cursor, bool unread)
+      {
+        reply->success = cursor >= id;
+        CallMessageHandler(reply);
+        if (!reply->success) return;
+        auto state = std::make_shared<InboxReadNotify>(m_ProfileId);
+        state->success = true;
+        state->chatId = reply->chatId;
+        state->inboxCursor = cursor;
+        state->unread = unread;
+        CallMessageHandler(state);
+      };
+      if (topic)
+        SendQuery(td::td_api::make_object<td::td_api::getForumTopic>(chat, topic), [snapshot](Object result)
+        {
+          if (result->get_id() == td::td_api::forumTopic::ID)
+          {
+            auto topic = td::move_tl_object_as<td::td_api::forumTopic>(result);
+            snapshot(topic->last_read_inbox_message_id_, topic->unread_count_ > 0);
+          }
+          else
+            snapshot(0, false);
+        });
+      else
+        SendQuery(td::td_api::make_object<td::td_api::getChat>(chat), [snapshot](Object result)
+        {
+          if (result->get_id() == td::td_api::chat::ID)
+          {
+            auto chat = td::move_tl_object_as<td::td_api::chat>(result);
+            snapshot(chat->last_read_inbox_message_id_, chat->unread_count_ > 0 || chat->is_marked_as_unread_);
+          }
+          else
+            snapshot(0, false);
+        });
+    });
+  });
 }
 
 void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t date, int64_t message, int32_t topic, uint64_t requestId)

@@ -18,6 +18,11 @@ namespace HarborWire
 // rejected, never truncated.
 static const uint32_t MaxFrame = 64u << 20;
 
+inline bool SupportsInboxRead(const std::string& profile)
+{
+  return profile.rfind("Telegram_", 0) == 0 || profile.rfind("HarborDemo_", 0) == 0;
+}
+
 enum Kind : uint8_t
 {
   KindWelcome = 'W', // backend -> window: profiles (id, display name), connId
@@ -258,6 +263,12 @@ inline bool EncodeRequest(const std::shared_ptr<RequestMessage>& p, std::string&
     case SetCurrentChatRequestType:
       w.S(std::static_pointer_cast<SetCurrentChatRequest>(p)->chatId);
       break;
+    case MarkMessageReadRequestType:
+    {
+      auto q = std::static_pointer_cast<MarkMessageReadRequest>(p);
+      w.S(q->chatId); w.S(q->msgId);
+      break;
+    }
     case GetAvailableReactionsRequestType:
     {
       auto q = std::static_pointer_cast<GetAvailableReactionsRequest>(p);
@@ -359,6 +370,13 @@ inline std::shared_ptr<RequestMessage> DecodeRequest(const std::string& in)
       p = q;
       break;
     }
+    case MarkMessageReadRequestType:
+    {
+      auto q = std::make_shared<MarkMessageReadRequest>();
+      q->chatId = r.S(); q->msgId = r.S();
+      p = q;
+      break;
+    }
     case GetAvailableReactionsRequestType:
     {
       auto q = std::make_shared<GetAvailableReactionsRequest>();
@@ -430,6 +448,12 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
     {
       auto n = std::static_pointer_cast<DeleteMessageNotify>(p);
       w.B(n->success); w.S(n->chatId); w.S(n->msgId); w.B(n->isOutgoing);
+      break;
+    }
+    case InboxReadNotifyType:
+    {
+      auto n = std::static_pointer_cast<InboxReadNotify>(p);
+      w.B(n->success); w.S(n->chatId); w.S(n->msgId); w.I64(n->inboxCursor); w.B(n->unread);
       break;
     }
     case ReceiveTypingNotifyType:
@@ -532,6 +556,13 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
     {
       auto n = std::make_shared<DeleteMessageNotify>(profileId);
       n->success = r.B(); n->chatId = r.S(); n->msgId = r.S(); n->isOutgoing = r.B();
+      p = n;
+      break;
+    }
+    case InboxReadNotifyType:
+    {
+      auto n = std::make_shared<InboxReadNotify>(profileId);
+      n->success = r.B(); n->chatId = r.S(); n->msgId = r.S(); n->inboxCursor = r.I64(); n->unread = r.B();
       p = n;
       break;
     }

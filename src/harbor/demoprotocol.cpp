@@ -120,11 +120,12 @@ HarborDemo::Seed()
                  const std::string& mime = "")
   {
     ChatMessage m;
-    m.id = std::to_string(m_NextId++);
+    const auto id = m_NextId++;
+    m.id = getenv("HARBOR_DEMO_READ_RECEIPTS") ? StrUtil::NumToHex(id) : std::to_string(id);
     m.senderId = who;
     m.text = text;
     m.isOutgoing = who == "self";
-    m.isRead = true;
+    m.isRead = !getenv("HARBOR_DEMO_READ_RECEIPTS") || m.isOutgoing;
     m.timeSent = 1794438000000LL + minute * 60000;
     if (!file.empty())
     {
@@ -194,6 +195,8 @@ HarborDemo::Seed()
       add(parent, "leo", "Parent group history.", 10);
       add(topic(421), "leo", "Topic-specific history for the Desk conversation.", 100);
       add(topic(550), "asha", "A different topic with separate history.", 90);
+      if (getenv("HARBOR_DEMO_READ_RECEIPTS"))
+        add(topic(1), "leo", "General is a separate topic.", 80);
     }
   }
   if (getenv("HARBOR_DEMO_LINKS")) {
@@ -462,6 +465,11 @@ HarborDemo::Login()
           }
           ChatMessage message;
           message.id = "live-incoming-9000" + std::to_string(i);
+          if (getenv("HARBOR_DEMO_READ_RECEIPTS"))
+          {
+            m_LiveReadId = 90000 + i;
+            message.id = StrUtil::NumToHex(m_LiveReadId.load());
+          }
           message.senderId = "marina";
           message.text = i ? "Another live message " + std::to_string(i + 1) + "." : "A live incoming reply.";
           message.isOutgoing = false;
@@ -655,9 +663,44 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
         }
         const auto topic = TelegramForum::TopicNumber(c.id);
         c.isUnread = c.id == "marina" || (getenv("DUET_HARBOR_CATALOGUE") && (topic == 550 || topic == 712));
+        if (getenv("HARBOR_DEMO_READ_RECEIPTS"))
+          c.isUnread = std::any_of(item.second.begin(), item.second.end(), [&](const auto& message) {
+            return !message.isOutgoing && StrUtil::NumFromHex<int64_t>(message.id) > m_InboxCursor[c.id];
+          });
         n->chatInfos.push_back(c);
       }
       Emit(n);
+      break;
+    }
+    case MarkMessageReadRequestType:
+    {
+      if (!getenv("HARBOR_DEMO_READ_RECEIPTS")) break;
+      const auto read = std::static_pointer_cast<MarkMessageReadRequest>(request);
+      auto result = std::make_shared<InboxReadNotify>(m_Id);
+      result->requestId = request->requestId;
+      result->chatId = read->chatId;
+      result->msgId = read->msgId;
+      int64_t latest = read->chatId == "marina" ? m_LiveReadId.load() : 0;
+      const auto id = StrUtil::NumFromHex<int64_t>(read->msgId);
+      const auto route = m_Messages.find(read->chatId);
+      if (route != m_Messages.end())
+        for (const auto& msg : route->second)
+          if (!msg.isOutgoing)
+            latest = std::max(latest, StrUtil::NumFromHex<int64_t>(msg.id));
+      auto& cursor = m_InboxCursor[read->chatId];
+      result->success = id > 0 && id <= latest;
+      Record("read chat=" + read->chatId + " message=" + read->msgId);
+      Emit(result);
+      if (result->success)
+      {
+        cursor = std::max(cursor, id);
+        auto state = std::make_shared<InboxReadNotify>(m_Id);
+        state->success = true;
+        state->chatId = read->chatId;
+        state->inboxCursor = cursor;
+        state->unread = cursor < latest;
+        Later(DelayMs("HARBOR_DEMO_READ_SNAPSHOT_DELAY_MS"), state);
+      }
       break;
     }
     case ResolveTelegramLinkRequestType:

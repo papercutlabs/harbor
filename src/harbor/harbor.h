@@ -79,6 +79,8 @@ private:
     int historyStalls = 0;
     int64_t historyRetryAt = 0;
     bool follow = true, loaded = false, more = true, fetching = false, unread = false;
+    int64_t readAttempted = 0, readAccepted = 0, inboxCursor = 0, latestLiveUnread = 0;
+    uint64_t readFocus = 0;
     int64_t last = 0, actualLast = 0;
     std::string preview;
     bool previewNative = false; // preview came from native text: show it literally, never parse it
@@ -141,6 +143,8 @@ private:
   HarborUiControl::Server m_UiControl;
   uint64_t m_PreviewSequence = 0;
   bool m_PreviewActive = false;
+  bool m_TerminalFocused = false;
+  uint64_t m_ReadFocus = 0;
   std::deque<std::pair<std::string, bool>> m_PreviewOpens;
   std::set<std::string> m_PendingPictures;
   int m_ControlReply = -1;
