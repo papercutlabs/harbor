@@ -2721,10 +2721,20 @@ void Harbor::CompletePicker(const std::string& action, int slot)
   const auto chat = TelegramForum::ChatNumber(c.id);
   const auto topic = TelegramForum::TopicNumber(c.id);
   if (!chat) return;
+  auto title = c.name;
+  if (topic)
+  {
+    const auto parent = m_Chats.find(Key(c.profile, StrUtil::NumToHex(chat)));
+    if (parent != m_Chats.end())
+    {
+      const auto prefix = parent->second.name + " > ";
+      if (title.rfind(prefix, 0) == 0) title.erase(0, prefix.size());
+    }
+  }
   m_PickerResult = "{\"schema\":\"pcl.duet.picker-result.v1\",\"action\":" + HarborTrace::Quote(action) +
     ",\"chatID\":" + HarborTrace::Quote(std::to_string(chat)) + ",\"topicID\":" + std::to_string(topic) +
     ",\"profileID\":" + HarborTrace::Quote(getenv("DUET_HARBOR_CATALOGUE") ? HarborRoute::DuetProfile(c.profile) : c.profile) +
-    ",\"title\":" + HarborTrace::Quote(c.name) + ",\"slot\":" + std::to_string(slot) + "}";
+    ",\"title\":" + HarborTrace::Quote(title) + ",\"slot\":" + std::to_string(slot) + "}";
   m_Running = false;
 }
 void

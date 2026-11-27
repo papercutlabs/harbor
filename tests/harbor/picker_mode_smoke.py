@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
                     if action!='cancel':
                         assert value['chatID']=='-100123450001' and value['topicID']==421,value
                         assert value['profileID'].startswith('duet-'),value
+                        assert value['title']=='Org Walk',value
                         if action in ('1','2'):assert value['slot']==int(action),value
                     passed(f'{cols} cols: {action} returns exact route after native cleanup')
                 finally:t.close()
