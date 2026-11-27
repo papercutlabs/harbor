@@ -520,21 +520,30 @@ static int ApplicationMain(int argc, char* argv[])
     return 0;
   }
 
-  // Init profiles dir
-  Profiles::Init();
 #ifdef HARBOR_BUILD
   if (setupOnly && !harborDemo)
   {
+    const auto profilesDir = FileUtil::GetApplicationDir() + "/profiles";
+    const auto entries = FileUtil::ListDirNames(profilesDir);
+    if (FileUtil::GetDirVersion(profilesDir) != 1 &&
+        std::any_of(entries.begin(), entries.end(), [](const std::string& entry) { return entry != "version"; }))
+    {
+      std::cerr << "Harbor retained the existing profiles in an unknown format. Restore the profiles version file before connecting.\n";
+      return 1;
+    }
     const auto factories = GetProtocolFactorys();
-    for (const auto& profile : FileUtil::ListDirNames(FileUtil::GetApplicationDir() + "/profiles"))
+    for (const auto& profile : entries)
       for (const auto& factory : factories)
         if (profile.rfind(factory->GetName() + "_", 0) == 0)
         {
           // Connect already has an account. Do not run interactive setup over it.
-          Profiles::Cleanup();
           return 0;
         }
   }
+#endif
+  // Init profiles dir
+  Profiles::Init();
+#ifdef HARBOR_BUILD
   if (harborDemo)
     FileUtil::MkDir(FileUtil::GetApplicationDir() + "/profiles/HarborDemo_local");
 #endif
