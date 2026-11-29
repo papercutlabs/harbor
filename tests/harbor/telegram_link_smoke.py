@@ -51,3 +51,4 @@ with tempfile.TemporaryDirectory(prefix='duet-links-') as directory:
     finally:
         if second: second.close()
         first.close()
+        first.wait_backend_shutdown()

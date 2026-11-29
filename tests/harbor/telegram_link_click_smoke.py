@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
                 assert rows[-1]==[['rpc','duet.open-link'],{'url':url,'surface_id':'CLICK-SOURCE'}],rows
                 if index:wait(platform,index)
                 else:assert not platform.exists(),'accepted route also opened externally'
-            finally:t.close()
+            finally:t.close();t.wait_backend_shutdown()
         assert platform.read_text().splitlines()==urls[1:]
     finally:os.close(event)
 print('PASS ordinary message-link click bridge, source identity, accepted route once, proxy and share actions use their existing platform opener')
