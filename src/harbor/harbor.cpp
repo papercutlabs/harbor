@@ -45,38 +45,13 @@ extern char** environ;
 
 namespace
 {
-enum
+using namespace HarborTheme;
+int
+RoleAttr(int role)
 {
-  Base = 1,
-  Muted,
-  Accent,
-  Received,
-  Sent,
-  Sender,
-  Metadata,
-  Selected,
-  Surface,
-  Good,
-  Warning,
-  SenderOut,
-  MetadataOut,
-  CodeIn,
-  CodeOut,
-  CodeSelected,
-  LinkIn,
-  LinkOut,
-  LinkSelected,
-  EmphasisSelected,
-  Dialog,
-  DialogBorder,
-  Backdrop,
-  DialogMuted,
-  SelectedMuted,
-  NoticeBar,
-  QuoteShade,
-  CodePlain,
-  LinkPlain
-};
+  const int attr = role > 0 && role < RoleCount ? Specs[role].attr : Plain;
+  return (attr & HarborTheme::Dim ? A_DIM : 0) | (attr & HarborTheme::Reverse ? A_REVERSE : 0);
+}
 enum
 {
   FindKey = KEY_MAX + 101,
@@ -496,64 +471,7 @@ Harbor::Init()
   curs_set(1);
   start_color();
   use_default_colors();
-  const std::vector<std::tuple<short, int, int, int>> palette = {
-    { 16, 20, 27, 37 },    { 17, 220, 231, 243 }, { 18, 161, 178, 201 },
-    { 19, 159, 202, 244 }, { 20, 29, 43, 60 },    { 21, 41, 59, 70 },
-    { 22, 185, 213, 184 }, { 23, 52, 71, 95 },    { 24, 224, 193, 152 },
-    { 25, 34, 49, 66 }, { 26, 87, 111, 139 }
-  };
-  if (can_change_color() && COLORS >= 256)
-    for (auto item : palette)
-      init_color(std::get<0>(item),
-                 std::get<1>(item) * 1000 / 255,
-                 std::get<2>(item) * 1000 / 255,
-                 std::get<3>(item) * 1000 / 255);
-  auto pair = [&](short id, short fg, short bg)
-  {
-    if (COLORS >= 256)
-      init_pair(id, fg, bg);
-    else
-      init_pair(id, fg == 19 ? COLOR_CYAN : COLOR_WHITE, -1);
-  };
-  pair(QuoteShade, 18, 23);
-  pair(CodePlain, 22, 16);
-  pair(LinkPlain, 19, 16);
-  pair(Base, 17, 16);
-  pair(Muted, 18, 16);
-  pair(Accent, 19, 16);
-  pair(Received, 17, 20);
-  pair(Sent, 17, 21);
-  pair(Sender, 19, 20);
-  pair(Metadata, 18, 20);
-  pair(Selected, 17, 23);
-  pair(Surface, 18, 20);
-  pair(Good, 22, 16);
-  pair(Warning, 24, 16);
-  pair(SenderOut, 22, 21);
-  pair(MetadataOut, 18, 21);
-  pair(CodeIn, 22, 20);
-  pair(CodeOut, 22, 21);
-  pair(CodeSelected, 22, 23);
-  pair(LinkIn, 19, 20);
-  pair(LinkOut, 19, 21);
-  pair(LinkSelected, 19, 23);
-  pair(EmphasisSelected, 19, 23);
-  pair(Dialog, 17, 25);
-  pair(DialogBorder, 19, 25);
-  pair(Backdrop, 26, 16);
-  // Option descriptions use the muted foreground on the dialog and selection surfaces.
-  pair(DialogMuted, 18, 25);
-  pair(SelectedMuted, 18, 23);
-  if (m_Picker.enabled)
-  {
-    // The real terminal supplies the user's foreground and background.
-    for (const auto color : {Base, Muted, Accent, Dialog, DialogBorder, DialogMuted, Backdrop})
-      init_pair(color, -1, -1);
-    init_pair(Selected, -1, -1);
-    init_pair(SelectedMuted, -1, -1);
-  }
-  // The new-message bar is dark bold text on the light accent; eight-colour terminals use black on cyan.
-  init_pair(NoticeBar, COLORS >= 256 ? 16 : COLOR_BLACK, COLORS >= 256 ? 19 : COLOR_CYAN);
+  ApplyTheme();
   if (!HarborInputStart())
   {
     endwin();
@@ -563,6 +481,7 @@ Harbor::Init()
   mouseinterval(0);
   printf("\033[?1003l\033[?1002h\033[?1004h\033[?2004h\033[>1u");
   fflush(stdout);
+  QueryTheme();
   m_Ready = true;
   // The separately configured Duet trial has its own update and state directory.
   if (!getenv("DUET_HARBOR_CATALOGUE")) RegisterRestart();
@@ -575,6 +494,43 @@ Harbor::Init()
       MessageCache::FetchContacts(p.first);
     }
   if (m_Picker.enabled) ChatPicker();
+}
+void
+Harbor::QueryTheme()
+{
+  // Ask for the theme's sixteen colours, then its foreground and background. Terminals answer in
+  // order, so the background's answer completes the set; one that answers nothing keeps flat surfaces.
+  m_Reported.fill(-1);
+  std::string query;
+  for (int i = 0; i < 16; ++i)
+    query += "\033]4;" + std::to_string(i) + ";?\a";
+  query += "\033]10;?\a\033]11;?\a";
+  fputs(query.c_str(), stdout);
+  fflush(stdout);
+}
+void
+Harbor::ApplyTheme()
+{
+  // The opaque picker draws on the terminal's own background, so its surfaces stay flat.
+  const auto surfaces = m_Picker.enabled ? Surfaces{} : m_Surfaces;
+  for (int role = 1; role < RoleCount; ++role)
+  {
+    const auto r = Resolve(Role(role), surfaces, COLORS);
+    init_pair(role, r.fg, r.bg);
+  }
+}
+void
+Harbor::ThemeReport(int code, int rgb)
+{
+  if (code < 0 || code >= int(m_Reported.size())) return;
+  m_Reported[code] = rgb;
+  if (code != 17) return;
+  const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
+  if (surfaces.box == m_Surfaces.box && surfaces.raised == m_Surfaces.raised) return;
+  m_Surfaces = surfaces;
+  ApplyTheme();
+  clearok(stdscr, TRUE);
+  m_Dirty.value = true;
 }
 void
 Harbor::FinishUiRoute(const std::string& error)
@@ -1807,8 +1763,7 @@ Harbor::Text(int y, int x, int width, const std::wstring& s, int color, bool bol
 {
   if (y < 0 || y >= m_H || x < 0 || x >= m_W || width < 1)
     return;
-  attrset(COLOR_PAIR(color) | (bold ? A_BOLD : 0) |
-          (m_Picker.enabled && (color == Selected || color == SelectedMuted) ? A_REVERSE : 0));
+  attrset(COLOR_PAIR(color) | RoleAttr(color) | (bold ? A_BOLD : 0));
   auto value = Pad(s, std::min(width, m_W - x));
   mvaddnwstr(y, x, value.c_str(), value.size());
 }
@@ -2072,7 +2027,12 @@ Harbor::Draw()
   }
   // The current chat is the first row; only a not-yet-connected state takes space on the account row.
   const int titleHint = m_CommandHint == 0 ? 17 : 0;
-  Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, c ? W(c->name) : (m_DeskParked ? L"No chat" : L"Connecting…"), Accent, true);
+  // The title line is the pane header. Duet names the pane (D, 1 or 2) in DUET_PANE_LABEL;
+  // the title dims while the pane does not have the keyboard.
+  std::wstring title = c ? W(c->name) : (m_DeskParked ? L"No chat" : L"Connecting…");
+  const char* paneLabel = getenv("DUET_PANE_LABEL");
+  if (paneLabel && *paneLabel) title = W(paneLabel) + L" · " + title;
+  Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, title, m_Focused ? Title : TitleUnfocused, m_Focused);
   const std::wstring connection = !m_AuthOwner.empty()  ? L"● authenticating"
                                   : m_Connected.empty() ? L"○ connecting"
                                                         : L"";
@@ -2230,6 +2190,7 @@ Harbor::Draw()
           if (style & Italic)
             attr |= A_UNDERLINE;
 #endif
+          attr |= RoleAttr(pair);
           attrset(COLOR_PAIR(pair) | attr);
           if ((style & Strike) && Width(row.text[j]) > 0 && row.text[j] != L' ' && !StrikeDim())
           {
@@ -2243,7 +2204,10 @@ Harbor::Draw()
           else
           {
             if (style & Strike)
-              attrset(COLOR_PAIR(selected ? Selected : row.sent ? MetadataOut : Metadata) | attr | A_DIM);
+            {
+              const int struck = selected ? Selected : row.sent ? MetadataOut : Metadata;
+              attrset(COLOR_PAIR(struck) | RoleAttr(struck) | attr | A_DIM);
+            }
             mvaddnwstr(y, x + 2 + col, &row.text[j], 1);
           }
           col += Width(row.text[j]);
@@ -2282,7 +2246,7 @@ Harbor::Draw()
           m_CopyCells.push_back(cell);
           if (CellSelected(cell))
           {
-            attrset(COLOR_PAIR(Selected) | A_BOLD);
+            attrset(COLOR_PAIR(Selected) | RoleAttr(Selected) | A_BOLD);
             mvaddnwstr(y, cell.x, row.text.c_str() + j, end - j);
           }
           col += width;
@@ -4782,7 +4746,7 @@ Harbor::DrawMenu()
   // Flatten the conversation into a quiet backdrop before painting the dialog.
   // Keep the text in place so closing the dialog does not change reading position.
   for (int row = m_DeskStrip.Enabled() ? 4 : 0; row < m_H; ++row)
-    mvchgat(row, 0, m_W, A_NORMAL, Backdrop, nullptr);
+    mvchgat(row, 0, m_W, RoleAttr(Backdrop), Backdrop, nullptr);
   bool picker = m_Menu == "chats" || m_Menu == "forward";
   bool compact = m_Menu == "actions" || m_Menu == "message-tools" || m_Menu == "update" ||
                  m_Menu == "reactions" || picker;
@@ -5397,6 +5361,20 @@ Harbor::ReadInput()
 void
 Harbor::Dispatch(HarborInputEvent& event)
 {
+  // Colour reports and losing focus come from the terminal, not the user.
+  if (event.kind == 6)
+  {
+    ThemeReport(event.code, event.x);
+    return;
+  }
+  if (event.kind == 5 || event.kind == 7)
+  {
+    m_Focused = event.kind == 5;
+    m_Dirty.value = true; // the title redraws; message rows keep their layout
+    // A theme chosen while Harbor was in the background is read again on return.
+    if (m_Focused) QueryTheme();
+    if (!m_Focused) return;
+  }
   if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();
   if (event.kind >= 1 && event.kind <= 4 && (event.kind != 4 || event.action != 3)) m_PreviewActive = false; // deliberate key, paste or mouse input returns to Harbor
   if (event.kind == -1)

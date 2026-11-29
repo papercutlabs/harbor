@@ -35,6 +35,34 @@ class HarborScreen(pyte.Screen):
         for _ in range(min(count or 1, self.lines)): self.reverse_index()
         self.cursor.x, self.cursor.y = x, y
 
+    # Harbor's muted roles are the terminal's faint text (SGR 2). pyte keeps no faint flag, so a
+    # faint cell's foreground is recorded as 'faint-<colour>'.
+    faint = False
+    def select_graphic_rendition(self, *attrs):
+        fg = self.cursor.attrs.fg
+        if fg.startswith('faint-'): self.cursor.attrs = self.cursor.attrs._replace(fg=fg[6:])
+        super().select_graphic_rendition(*attrs)
+        params, i = list(attrs) or [0], 0
+        while i < len(params):
+            if params[i] in (38, 48): i += 3 if i + 1 < len(params) and params[i + 1] == 5 else 5; continue
+            if params[i] in (0, 22): self.faint = False
+            elif params[i] == 2: self.faint = True
+            i += 1
+        if self.faint: self.cursor.attrs = self.cursor.attrs._replace(fg='faint-' + self.cursor.attrs.fg)
+
+# Ghostty answers a program's palette queries (OSC 4, 10 and 11) from its theme. The test terminal
+# answers from Tokyo Night, so Harbor chooses the same surfaces it does in Ghostty.
+THEME = {i: c for i, c in enumerate(['15161e', 'f7768e', '9ece6a', 'e0af68', '7aa2f7', 'bb9af7', '7dcfff', 'a9b1d6',
+                                     '414868', 'f7768e', '9ece6a', 'e0af68', '7aa2f7', 'bb9af7', '7dcfff', 'c0caf5'])}
+THEME.update({'10': 'c0caf5', '11': '1a1b26'})
+QUERY = re.compile(rb'\x1b\](4;(\d+)|10|11);\?(?:\x07|\x1b\\)')
+def theme_reply(match):
+    key = int(match[2]) if match[2] else match[1].decode()
+    c = THEME.get(key)
+    if c is None: return b''
+    rgb = '/'.join(c[i:i + 2] * 2 for i in (0, 2, 4))
+    return f'\x1b]{match[1].decode()};rgb:{rgb}\x1b\\'.encode()
+
 class HarborStream(pyte.ByteStream):
     csi = dict(pyte.ByteStream.csi, S='scroll_up', T='scroll_down')
     events = pyte.ByteStream.events | {'scroll_up', 'scroll_down'}
@@ -47,6 +75,7 @@ class Terminal:
         self.screen = HarborScreen(cols, rows)
         self.stream = HarborStream(self.screen)
         self.raw = bytearray()
+        self.answered = 0
         self.vt_pending = b''
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
@@ -78,6 +107,9 @@ class Terminal:
                 except OSError: break
                 if not data: break
                 self.raw.extend(data)
+                for query in QUERY.finditer(self.raw, self.answered):
+                    os.write(self.master, theme_reply(query))
+                    self.answered = query.end()
                 # pyte does not implement Kitty APCs; a terminal without graphics ignores them.
                 self.vt_pending += data
                 while self.vt_pending:

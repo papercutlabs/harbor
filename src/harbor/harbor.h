@@ -8,6 +8,7 @@
 #include "uicontrol.h"
 #include "protocol.h"
 #include "input.h"
+#include "theme.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -265,6 +266,14 @@ private:
   void DrawMenu();
   void BuildRows();
   void Text(int, int, int, const std::wstring&, int color, bool bold = false);
+  // Colour roles come from the terminal's theme (theme.h). The terminal's colour reports choose
+  // the surfaces; focus selects the title role.
+  void QueryTheme();
+  void ApplyTheme();
+  void ThemeReport(int code, int rgb);
+  HarborTheme::Reported m_Reported{};
+  HarborTheme::Surfaces m_Surfaces;
+  bool m_Focused = true;
   void Fill(int, int, int, int color);
   void KeyPress(wint_t);
   void Mouse(const MEVENT& e, bool wheelDown = false, int wheelTicks = 1);
