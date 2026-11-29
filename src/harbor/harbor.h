@@ -6,6 +6,7 @@
 #include "deskupdate.h"
 #include "uicontrol.h"
 #include "protocol.h"
+#include "input.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -56,6 +57,10 @@ private:
     std::map<std::string, std::string> picturesToSave, savedPictures;
     std::vector<std::string> order;
     std::wstring draft;
+    // Composer undo: each entry is the draft and caret before one edit. A run of typing is one entry.
+    struct Edit { std::wstring draft; size_t cursor = 0; };
+    std::vector<Edit> undo, redo;
+    bool undoTyping = false;
     std::vector<std::string> draftImages;
     size_t draftImageOffset = 0;
     size_t cursor = 0;
@@ -199,7 +204,19 @@ private:
   void CopySelection();
   std::unique_ptr<HarborMedia> m_Media;
   HarborDeskStrip m_DeskStrip;
-  bool m_Running = true, m_Ready = false, m_Dirty = true, m_Browse = false,
+  // Setting the frame dirty also marks the history rows for rebuilding. Only a keystroke that changed
+  // nothing but the composer clears rows again, so typing does not re-lay-out the whole history.
+  struct Dirty
+  {
+    bool value = true, rows = true;
+    Dirty& operator=(bool v) { value = v; rows = rows || v; return *this; }
+    explicit operator bool() const { return value; }
+  } m_Dirty;
+  int m_RowsWidth = -1;
+  std::string m_RowsKey;
+  uint64_t m_Requests = 0;
+  bool m_UndoApplied = false;
+  bool m_Running = true, m_Ready = false, m_Browse = false,
        m_Motion = true, m_KeyIsSpecial = false;
   int m_TypingPhase = -1;
   int64_t m_StatusUntil = 0, m_LastDraw = 0, m_AnimatedUntil = 0;
@@ -236,8 +253,11 @@ private:
   void KeyPress(wint_t);
   void Mouse(const MEVENT& e, bool wheelDown = false, int wheelTicks = 1);
   void ReadInput();
+  void Dispatch(HarborInputEvent&);
   void PreserveReadingPosition();
   void EditKey(wint_t);
+  void Undo(bool redo);
+  std::string DraftImageCopy(const std::string&);
   void Insert(const std::wstring&);
   void Paste(const std::wstring&);
   void ChatPicker(bool forward = false);

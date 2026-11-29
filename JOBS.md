@@ -27,6 +27,6 @@ Source for 5–9: PCL-1312, Teren’s acceptance of all six proposals in Telegra
 
 Sources: PCL-1302, Teren’s automatic-download ruling in Telegram 11705 and Preview and Focus acceptance in Telegram 11707. PCL-1607, Teren’s Downloads correction in Telegram 13038.
 
-13. Paste photos directly into the current draft. Keep the caption and caret in the composer, show pending photos above it, and let the user preview or remove each one before they send. Keep the staged photos with their chat when the user switches conversations in the window.
+13. Paste photos directly into the current draft. Keep the caption and caret in the composer, show pending photos above it, and let the user preview or remove each one before they send. Keep the staged photos with their chat when the user switches conversations in the window, and with the draft text when the window closes and the chat is opened again.
 
-Source: PCL-1612, Teren’s inline photo request in Telegram 13127.
+Source: PCL-1612, Teren’s inline photo request in Telegram 13127. PCL-550, Teren’s report in Telegram 13508 that a reopened draft had lost its screenshot.

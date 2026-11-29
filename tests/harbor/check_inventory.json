@@ -30,7 +30,9 @@
     "tests/harbor/reply_click_smoke.py",
     "tests/harbor/reply_spacing_smoke.py",
     "tests/harbor/reply_display_smoke.py",
-    "tests/harbor/popup_fixture.py"
+    "tests/harbor/popup_fixture.py",
+    "tests/harbor/draft_restore_smoke.py",
+    "tests/harbor/composer_edit_smoke.py"
   ],
   "lanes": {
     "typing": [
@@ -194,6 +196,12 @@
     ],
     "reply_display": [
       "tests/harbor/reply_display_smoke.py"
+    ],
+    "draft_restore": [
+      "tests/harbor/draft_restore_smoke.py"
+    ],
+    "composer_edit": [
+      "tests/harbor/composer_edit_smoke.py"
     ]
   }
 }

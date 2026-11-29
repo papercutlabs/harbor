@@ -28,6 +28,14 @@ func TestStreamDecoder(t *testing.T) {
 			k := translate(e)
 			return k.kind == 1 && k.code == 'o' && k.mods == 32
 		}},
+		{"command Z", []string{"\x1b[122;9u"}, func(e uv.Event) bool {
+			k := translate(e)
+			return k.kind == 1 && k.code == 'z' && k.mods == 32
+		}},
+		{"shift command Z", []string{"\x1b[122;10u"}, func(e uv.Event) bool {
+			k := translate(e)
+			return k.kind == 1 && k.code == 'z' && k.mods == 33
+		}},
 		{"legacy option slash", []string{"\x1b/"}, func(e uv.Event) bool {
 			k := translate(e)
 			return k.kind == 1 && k.code == '/' && k.mods == 2

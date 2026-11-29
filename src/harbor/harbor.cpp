@@ -81,7 +81,9 @@ enum
   NewlineKey,
   DeleteWordKey,
   BackwardWordKey,
-  ForwardWordKey
+  ForwardWordKey,
+  UndoKey,
+  RedoKey
 };
 std::wstring
 W(const std::string& s)
@@ -439,6 +441,7 @@ void
 Harbor::Request(const std::string& p, std::shared_ptr<RequestMessage> r)
 {
   HarborTrace::Request("ui.request", r);
+  ++m_Requests;
   auto it = m_Protocols.find(p);
   if (it != m_Protocols.end())
     it->second->SendRequest(r);
@@ -882,6 +885,23 @@ Harbor::LoadState()
       }
       continue;
     }
+    if (line.rfind("images ", 0) == 0)
+    {
+      std::istringstream row(line.substr(7));
+      std::string key, hex;
+      try
+      {
+        if (row >> key)
+        {
+          auto& images = m_SavedStates[StrUtil::StrFromHex(key)].draftImages;
+          images.clear();
+          while (row >> hex)
+            if (File(StrUtil::StrFromHex(hex))) images.push_back(StrUtil::StrFromHex(hex));
+        }
+      }
+      catch (...) { }
+      continue;
+    }
     if (line.rfind("browse ", 0) == 0)
     {
       std::istringstream row(line.substr(7));
@@ -968,6 +988,7 @@ Harbor::SaveState(bool force)
     auto& saved = states[c.first];
     saved.recovery = c.second.recovery;
     saved.draft = c.second.draft;
+    saved.draftImages = c.second.draftImages;
     saved.cursor = c.second.cursor;
     saved.cursorAtRowEnd = c.second.cursorAtRowEnd;
     saved.unseen = c.second.unseen;
@@ -1043,6 +1064,13 @@ Harbor::SaveState(bool force)
       for (const auto& id : c.expanded) out << ' ' << StrUtil::StrToHex(id);
     }
     out << '\n';
+    // Staged photos follow their chat's row, which LoadState reads first.
+    if (!c.draftImages.empty())
+    {
+      out << "images " << StrUtil::StrToHex(item.first);
+      for (const auto& image : c.draftImages) out << ' ' << StrUtil::StrToHex(image);
+      out << '\n';
+    }
     for (const auto& message : c.recovery)
     {
       HarborWire::Writer writer;
@@ -1880,7 +1908,10 @@ Harbor::Draw()
       y += 2;
     }
   }
-  BuildRows();
+  if (m_Dirty.rows || m_RowsWidth != m_MainW || m_RowsKey != m_Current) BuildRows();
+  m_Dirty.rows = false;
+  m_RowsWidth = m_MainW;
+  m_RowsKey = m_Current;
   if (c)
   {
     int visible = std::max(1, m_Bottom - m_Top);
@@ -2434,6 +2465,25 @@ Harbor::EditKey(wint_t k)
   {
     Insert(std::wstring(1, wchar_t(k)));
   }
+  m_Dirty = true;
+}
+void
+Harbor::Undo(bool redo)
+{
+  auto* c = Current();
+  if (!c) return;
+  auto& from = redo ? c->redo : c->undo;
+  auto& to = redo ? c->undo : c->redo;
+  if (from.empty()) return;
+  to.push_back({ c->draft, c->cursor });
+  c->draft = std::move(from.back().draft);
+  c->cursor = std::min(from.back().cursor, c->draft.size());
+  from.pop_back();
+  c->cursorAtRowEnd = false;
+  c->undoTyping = false;
+  m_ComposerFollowCursor = true;
+  m_Browse = false;
+  m_UndoApplied = true;
   m_Dirty = true;
 }
 void
@@ -3979,6 +4029,33 @@ Harbor::RebuildFiles()
   }
   m_Option = std::max(0, std::min(m_Option, int(m_Options.size()) - 1));
 }
+// A staged photo outlives its window with the draft. Harbor's temp folder, where Ctrl+V writes the
+// pasteboard image, is emptied whenever the backend starts or stops, and Duet deletes the
+// clipboard-*.png files it pastes from its own temporary folder. Those two are copied into
+// <config>/drafts; any other file stays where the user keeps it.
+std::string
+Harbor::DraftImageCopy(const std::string& path)
+{
+  const char* tmp = getenv("TMPDIR");
+  std::vector<std::string> temporary = { "/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/" };
+  if (tmp && *tmp) temporary.push_back(std::string(tmp) + (std::string(tmp).back() == '/' ? "" : "/"));
+  const bool pasted = FileUtil::BaseName(path).rfind("clipboard-", 0) == 0 &&
+    std::any_of(temporary.begin(), temporary.end(), [&](const std::string& dir) { return path.rfind(dir, 0) == 0; });
+  if (!pasted && path.rfind(FileUtil::GetTempDir() + "/", 0) != 0)
+    return path;
+  const auto dir = FileUtil::GetApplicationDir() + "/drafts";
+  mkdir(dir.c_str(), 0700);
+  static unsigned serial = 0;
+  const auto copy = dir + "/" + std::to_string(TimeUtil::GetCurrentTimeMSec()) + "-" + std::to_string(getpid()) + "-" +
+    std::to_string(++serial) + "-" + FileUtil::BaseName(path);
+  std::ifstream in(path, std::ios::binary);
+  std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+  out << in.rdbuf();
+  out.close();
+  if (!in || !out || !File(copy)) { unlink(copy.c_str()); return path; }
+  chmod(copy.c_str(), 0600);
+  return copy;
+}
 void
 Harbor::StageImages(const std::vector<std::string>& paths)
 {
@@ -3991,7 +4068,7 @@ Harbor::StageImages(const std::vector<std::string>& paths)
   }
   const auto count = c->draftImages.size();
   for (const auto& path : paths)
-    if (File(path)) c->draftImages.push_back(path);
+    if (File(path)) c->draftImages.push_back(DraftImageCopy(path));
   if (c->draftImages.size() == count)
   {
     Notify("No readable images found");
@@ -4649,6 +4726,11 @@ Harbor::KeyPress(wint_t k)
   {
     return;
   }
+  if (k == UndoKey || k == RedoKey)
+  {
+    if (m_Menu.empty() || m_Menu == "attachments") Undo(k == RedoKey);
+    return;
+  }
   if (k == FindKey || k == 11)
   {
     ChatPicker();
@@ -4694,9 +4776,17 @@ Harbor::KeyPress(wint_t k)
         if (!m_Filter.empty())
           m_Filter.pop_back();
       }
+      // Option-Backspace (or Ctrl-W) deletes the last word; Command-Backspace (Ctrl-U) the whole filter.
+      else if (k == DeleteWordKey || k == 23)
+      {
+        while (!m_Filter.empty() && iswspace(m_Filter.back())) m_Filter.pop_back();
+        while (!m_Filter.empty() && !iswspace(m_Filter.back())) m_Filter.pop_back();
+      }
+      else if (k == 21)
+        m_Filter.clear();
       else if (k >= 32 && k < KEY_MIN)
         m_Filter += wchar_t(k);
-      else if (k > KEY_MAX && k < 0x110000)
+      else if (k > KEY_MAX && k < 0x110000 && (k < FindKey || k > RedoKey))
         m_Filter += wchar_t(k);
       m_Option = 0;
       m_MenuOffset = 0;
@@ -4888,6 +4978,69 @@ Harbor::ReadInput()
     m_Dirty = true;
   }
   auto event = HarborInputPoll(20);
+  if (event.kind <= 0 || event.kind > 5)
+  {
+    Dispatch(event);
+    free(event.text);
+    return;
+  }
+  // Compare the composer around each input event: an edit becomes one undo step (a typing run
+  // stays one), and an edit that touched nothing else keeps the laid-out history rows, because
+  // laying out a long loaded history on every keystroke took about 40 ms a frame.
+  const std::string key = m_Current;
+  auto* before = Current();
+  const bool rowsStale = m_Dirty.rows;
+  const uint64_t requests = m_Requests;
+  const std::string menu = m_Menu;
+  const auto filter = m_Filter;
+  const int option = m_Option;
+  const bool browse = m_Browse, selection = m_HasSelection;
+  std::wstring draft;
+  size_t cursor = 0, images = 0, order = 0, messages = 0;
+  std::string selected, reply, editing;
+  int scroll = 0;
+  bool follow = false;
+  if (before)
+  {
+    draft = before->draft; cursor = before->cursor; images = before->draftImages.size();
+    order = before->order.size(); messages = before->messages.size();
+    selected = before->selected; reply = before->reply; editing = before->editing;
+    scroll = before->scroll; follow = before->follow;
+  }
+  m_UndoApplied = false;
+  Dispatch(event);
+  free(event.text);
+  auto* c = m_Current == key ? Current() : nullptr;
+  if (!before || c != before) return;
+  const bool edited = c->draft != draft, moved = c->cursor != cursor;
+  if (edited && !m_UndoApplied)
+  {
+    if (c->editing != editing || m_Requests != requests)
+    {
+      // Sending, or entering or leaving a message edit, starts a new history.
+      c->undo.clear(); c->redo.clear(); c->undoTyping = false;
+    }
+    else
+    {
+      const bool typing = event.kind == 2;
+      if (!(typing && c->undoTyping)) c->undo.push_back({ draft, cursor });
+      c->undoTyping = typing;
+      c->redo.clear();
+    }
+  }
+  else if (moved)
+    c->undoTyping = false;
+  // Picker typing and selection change only the dialog drawn over the history.
+  const bool dialog = !m_Menu.empty() && (m_Filter != filter || m_Option != option);
+  const bool composerOnly = (edited || moved || dialog) && event.kind != 4 && m_Requests == requests && m_Menu == menu &&
+    m_Browse == browse && m_HasSelection == selection && c->draftImages.size() == images && c->order.size() == order &&
+    c->messages.size() == messages && c->selected == selected && c->reply == reply && c->editing == editing &&
+    c->scroll == scroll && c->follow == follow;
+  if (composerOnly && !rowsStale) m_Dirty.rows = false;
+}
+void
+Harbor::Dispatch(HarborInputEvent& event)
+{
   if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();
   if (event.kind >= 1 && event.kind <= 4 && (event.kind != 4 || event.action != 3)) m_PreviewActive = false; // deliberate key, paste or mouse input returns to Harbor
   if (event.kind == -1)
@@ -4974,14 +5127,16 @@ Harbor::ReadInput()
       key = 15;
     else if ((event.mods & 4) && event.code >= 'a' && event.code <= 'z')
       key = event.code - 'a' + 1;
-    else if (event.mods & (2 | 4 | 8 | 32))
+    // Command-Z undoes the last composer edit; Shift-Command-Z redoes it.
+    else if ((event.mods & 32) && !(event.mods & 6) && (event.code == 'z' || event.code == 'Z'))
     {
-      free(event.text);
-      return; // Unbound modified keys are commands, never draft text.
+      key = (event.mods & 1) || event.code == 'Z' ? RedoKey : UndoKey;
+      m_KeyIsSpecial = true;
     }
+    else if (event.mods & (2 | 4 | 8 | 32))
+      return; // Unbound modified keys are commands, never draft text.
     KeyPress(key);
   }
-  free(event.text);
 }
 
 void
