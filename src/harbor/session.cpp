@@ -256,6 +256,11 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // the Telegram backend uses the existing file status to report a failed transfer.
   // 0.1.38 keeps the 0.1.37 (40e94cc5) wire contract. Photo staging is window-local
   // and reuses existing SendMessage requests.
+  // 0.1.39 adds the appended ResolveTelegramLink request and notify types, used only by the
+  // short-lived --resolve-telegram-link and --resolve-telegram-username commands; every other
+  // message keeps the 0.1.38 (a40c75cf) contract. An older backend has no resolver, so those
+  // commands time out and exit nonzero, which Duet reports as a link failure. Duet's 0.1.35
+  // (98a05e7d) backend already has it.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -278,7 +283,10 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36")) ||
          (p_Client == "0.1.38" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
-                                  p_Backend == "0.1.37"));
+                                  p_Backend == "0.1.37")) ||
+         (p_Client == "0.1.39" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -935,7 +943,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case NewMessagesNotifyType: case SendMessageNotifyType: case DeleteMessageNotifyType:
       case ReceiveTypingNotifyType: case NewMessageStatusNotifyType: case NewMessageFileNotifyType:
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
-      case SearchMessagesNotifyType:
+      case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)

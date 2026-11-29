@@ -49,6 +49,7 @@ jobs:
         scripts="$scripts shell_copy_smoke restart_generation_smoke command_menu_smoke"
         scripts="$scripts reply_click_smoke clear_draft_smoke right_click_anchor_smoke inline_photo_paste_smoke"
         scripts="$scripts draft_restore_smoke composer_edit_smoke"
+        scripts="$scripts picker_mode_smoke draft_attachments_smoke telegram_link_smoke telegram_link_click_smoke"
         # A cancelled or timed-out step still shows what each script printed.
         trap 'for s in $scripts; do echo "::group::$s (unfinished)"; cat "$RUNNER_TEMP/$s.log" 2>/dev/null || true; echo "::endgroup::"; done' INT TERM
         for s in $scripts; do

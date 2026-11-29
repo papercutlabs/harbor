@@ -7,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -243,10 +244,11 @@ HarborMedia::~HarborMedia()
 {
   Stop();
   ClearGraphics();
-  for (auto child : m_Children)
+  for (auto [child, viewer] : m_Children)
   {
     int status;
-    waitpid(child, &status, 0);
+    // Quick Look stays open until the user closes it.
+    waitpid(child, &status, viewer == Viewer::QuickLook ? WNOHANG : 0);
   }
 }
 std::string
@@ -409,10 +411,10 @@ HarborMedia::Poll()
   }
   m_Children.erase(std::remove_if(m_Children.begin(),
                                   m_Children.end(),
-                                  [](pid_t child)
+                                  [](const auto& child)
                                   {
                                     int status;
-                                    return waitpid(child, &status, WNOHANG) != 0;
+                                    return waitpid(child.first, &status, WNOHANG) != 0;
                                   }),
                    m_Children.end());
   return changed;
@@ -522,24 +524,52 @@ HarborMedia::Position() const
   return ((m_Paused ? m_PauseStart : TimeUtil::GetCurrentTimeMSec()) - m_PlayStart - m_PauseTotal) / 1000.0;
 }
 bool
-HarborMedia::Open(const std::string& path, bool image)
+HarborMedia::Open(const std::string& path, Viewer viewer)
 {
   // Offline tests exercise the actual spawn boundary without opening a user's player.
   const char* testOpener = getenv("HARBOR_TEST_OPENER");
   pid_t pid = -1;
+  // Delegate a deliberate click to the same native link policy as terminal hyperlinks.
+  // Ordinary Harbor keeps the platform opener when it is outside the Duet trial.
+  const char* cli = getenv("CMUX_BUNDLED_CLI_PATH");
+  const char* surface = getenv("CMUX_SURFACE_ID");
+  std::string lower = path;
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+  if (getenv("DUET_HARBOR_NATIVE_LINKS") && cli && cli[0] == '/' && surface &&
+      (lower.rfind("https://t.me/", 0) == 0 || lower.rfind("http://t.me/", 0) == 0 || lower.rfind("https://telegram.me/", 0) == 0 || lower.rfind("https://www.t.me/", 0) == 0 || lower.rfind("https://www.telegram.me/", 0) == 0 || lower.rfind("http://telegram.me/", 0) == 0 || lower.rfind("http://www.t.me/", 0) == 0 || lower.rfind("http://www.telegram.me/", 0) == 0 || lower.rfind("tg://", 0) == 0))
+  {
+    const auto quote = [](const std::string& input) {
+      std::string out = "\"";
+      for (unsigned char c : input) { if (c == '\\' || c == '"') out += '\\'; out += char(c); }
+      return out + "\"";
+    };
+    auto response = HarborCapture({cli, "rpc", "duet.open-link", "{\"url\":" + quote(path) + ",\"surface_id\":" + quote(surface) + "}"}, 4096, 5000);
+    response.output.erase(std::remove_if(response.output.begin(), response.output.end(), [](unsigned char c) { return std::isspace(c); }), response.output.end());
+    if (response.status == 0 && response.output == "{\"accepted\":true}") return true;
+    if (response.status != 0 || response.output != "{\"accepted\":false}") {
+      m_Error = "Could not route this conversation link";
+      return false;
+    }
+    // Non-conversation Telegram actions retain the existing platform opener.
+  }
   if (testOpener && getenv("HARBOR_DEMO_FIXTURES"))
-    pid = HarborSpawn({ testOpener, path, image ? "preview" : "default" });
+    pid = HarborSpawn({ testOpener, path, viewer == Viewer::Preview ? "preview" :
+                                         viewer == Viewer::QuickLook ? "quick-look" : "default" });
   else
   {
 #ifdef __APPLE__
-    pid = image ? HarborSpawn({ "/usr/bin/open", "-a", "Preview", path })
-                : HarborSpawn({ "/usr/bin/open", path });
+    if (viewer == Viewer::Preview)
+      pid = HarborSpawn({ "/usr/bin/open", "-a", "Preview", path });
+    else if (viewer == Viewer::QuickLook)
+      pid = HarborSpawn({ "/usr/bin/qlmanage", "-p", path });
+    else
+      pid = HarborSpawn({ "/usr/bin/open", path });
 #else
     pid = HarborSpawn({ "xdg-open", path });
 #endif
   }
   if (pid > 0)
-    m_Children.push_back(pid);
+    m_Children.emplace_back(pid, viewer);
   else
     m_Error = "Could not launch the default viewer";
   return pid > 0;

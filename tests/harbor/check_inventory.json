@@ -32,7 +32,11 @@
     "tests/harbor/reply_display_smoke.py",
     "tests/harbor/popup_fixture.py",
     "tests/harbor/draft_restore_smoke.py",
-    "tests/harbor/composer_edit_smoke.py"
+    "tests/harbor/composer_edit_smoke.py",
+    "tests/harbor/telegram_link_smoke.py",
+    "tests/harbor/telegram_link_click_smoke.py",
+    "tests/harbor/picker_mode_smoke.py",
+    "tests/harbor/draft_attachments_smoke.py"
   ],
   "lanes": {
     "typing": [
@@ -202,6 +206,16 @@
     ],
     "composer_edit": [
       "tests/harbor/composer_edit_smoke.py"
+    ],
+    "telegram_links": [
+      "tests/harbor/telegram_link_smoke.py",
+      "tests/harbor/telegram_link_click_smoke.py"
+    ],
+    "duet_picker": [
+      "tests/harbor/picker_mode_smoke.py"
+    ],
+    "draft_attachments": [
+      "tests/harbor/draft_attachments_smoke.py"
     ]
   }
 }

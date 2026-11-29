@@ -34,6 +34,7 @@
 #include <set>
 #include <spawn.h>
 #include <sstream>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -85,6 +86,17 @@ enum
   UndoKey,
   RedoKey
 };
+bool
+Enabled(const char* setting)
+{
+  const char* value = getenv(setting);
+  return value && std::string_view(value) == "1";
+}
+bool
+UsesNativeDuetPicker()
+{
+  return Enabled("DUET_HARBOR_NATIVE_PICKER");
+}
 std::wstring
 W(const std::string& s)
 {
@@ -349,6 +361,13 @@ Size(const std::string& p)
 }
 
 bool
+DuetDraftAttachments()
+{
+  const char* value = getenv("DUET_HARBOR_DRAFT_ATTACHMENTS");
+  return value && std::strcmp(value, "1") == 0;
+}
+
+bool
 StrikeDim()
 {
   static const bool dim = [] {
@@ -459,11 +478,12 @@ Harbor::Init()
 {
   HarborTrace::Event("ui.init.attempt");
   // SetSession selects the view slot before Init; classic Harbor keeps slot 0.
-  LoadState();
+  if (!m_Picker.Hosted()) LoadState();
   LoadAppearance();
   if (!m_InitialChat.empty())
   {
     m_RestoreChat.clear();
+    if (Enabled("DUET_HARBOR_PINNED_CHAT")) m_PinnedChat = m_InitialChat;
     m_InitialRouteUntil = TimeUtil::GetCurrentTimeMSec() + 30000;
   }
   setlocale(LC_ALL, "");
@@ -523,6 +543,14 @@ Harbor::Init()
   // Option descriptions use the muted foreground on the dialog and selection surfaces.
   pair(DialogMuted, 18, 25);
   pair(SelectedMuted, 18, 23);
+  if (m_Picker.enabled)
+  {
+    // The real terminal supplies the user's foreground and background.
+    for (const auto color : {Base, Muted, Accent, Dialog, DialogBorder, DialogMuted, Backdrop})
+      init_pair(color, -1, -1);
+    init_pair(Selected, -1, -1);
+    init_pair(SelectedMuted, -1, -1);
+  }
   // The new-message bar is dark bold text on the light accent; eight-colour terminals use black on cyan.
   init_pair(NoticeBar, COLORS >= 256 ? 16 : COLOR_BLACK, COLORS >= 256 ? 19 : COLOR_CYAN);
   if (!HarborInputStart())
@@ -535,7 +563,8 @@ Harbor::Init()
   printf("\033[?1003l\033[?1002h\033[?1004h\033[?2004h\033[>1u");
   fflush(stdout);
   m_Ready = true;
-  RegisterRestart();
+  // The separately configured Duet trial has its own update and state directory.
+  if (!getenv("DUET_HARBOR_CATALOGUE")) RegisterRestart();
   if (const char* surface = getenv("CMUX_SURFACE_ID"))
     if (!m_UiControl.Start(FileUtil::GetApplicationDir(), surface))
       Notify("This window cannot receive addressed Desk commands. Return to Desk for details.");
@@ -544,6 +573,7 @@ Harbor::Init()
     {
       MessageCache::FetchContacts(p.first);
     }
+  if (m_Picker.enabled) ChatPicker();
 }
 void
 Harbor::FinishUiRoute(const std::string& error)
@@ -556,7 +586,7 @@ Harbor::FinishUiRoute(const std::string& error)
   m_ControlError = error;
   if (!error.empty())
   {
-    m_InitialChat.clear(); m_InitialProfile.clear(); m_InitialRouteUntil = 0;
+    m_InitialChat.clear(); m_InitialProfile.clear(); m_InitialMessage.clear(); m_InitialRouteUntil = 0;
     m_InitialRouteStatus.clear();
   }
   m_Dirty = true;
@@ -567,7 +597,7 @@ Harbor::BeginUiRoute()
   if (!m_ControlPending) return;
   m_ControlPending = false;
   CloseMenu();
-  SetInitialChat(m_ControlProfile, m_ControlConversation);
+  SetInitialChat(m_ControlProfile, m_ControlConversation, m_ControlMessage);
   m_InitialRouteUntil = TimeUtil::GetCurrentTimeMSec() + 30000;
   if (m_Chats.count(m_ControlKey))
   {
@@ -577,6 +607,7 @@ Harbor::BeginUiRoute()
   else
   {
     auto request = std::make_shared<GetChatsRequest>(); request->includeForumTopics = true;
+    request->chatIds.insert(StrUtil::NumToHex(TelegramForum::ChatNumber(m_ControlConversation)));
     Request(m_ControlProfile, request);
   }
 }
@@ -595,7 +626,7 @@ Harbor::UiSnapshot() const
     for (const auto& image : c.draftImages) state << image.size() << ':' << image;
   }
   for (const auto& attachment : m_Attachments) state << attachment;
-  for (const auto& picture : m_PreviewOpens) state << picture;
+  for (const auto& picture : m_PreviewOpens) state << picture.first << picture.second;
   return std::to_string(std::hash<std::string>{}(state.str()));
 }
 void
@@ -615,8 +646,11 @@ Harbor::PollUiControl()
     std::string selected;
     try { selected = HarborRoute::SelectProfile(target, profiles, demo); }
     catch (const std::exception& error) { HarborUiControl::Reply(reply, error.what()); return; }
-    m_ControlProfile = selected; m_ControlConversation = target.conversation;
-    m_ControlKey = Key(selected, target.conversation); m_ControlReply = reply;
+    const auto key = Key(selected, target.conversation);
+    if (!m_PinnedChat.empty() && key != m_PinnedChat)
+    { HarborUiControl::Reply(reply, "This pane is pinned to its current conversation."); return; }
+    m_ControlProfile = selected; m_ControlConversation = target.conversation; m_ControlMessage = target.message;
+    m_ControlKey = key; m_ControlReply = reply;
     m_ControlPending = true; m_ControlError.clear();
   }, [this](const std::string& action, const std::string& token, int reply) {
     const auto at = m_Chats.find(m_Current);
@@ -642,6 +676,8 @@ Harbor::PollUiControl()
         (at != m_Chats.end() && (!at->second.draft.empty() || !at->second.draftImages.empty() || !at->second.reply.empty() || !at->second.editing.empty()) ? "1" : "0") + "\t" + (ready ? "1" : "0") + "\t" + std::to_string(m_PreviewActive ? m_PreviewSequence : 0) + "\n";
       (void)!send(reply, text.data(), text.size(), MSG_NOSIGNAL); close(reply); return;
     }
+    if (!m_PinnedChat.empty())
+    { HarborUiControl::Reply(reply, "This pane is pinned to its current conversation."); return; }
     if (!ready || token != UiSnapshot())
     { HarborUiControl::Reply(reply, "The inspected Harbor view changed or has an active action. Its conversation and drafts were retained."); return; }
     // Keep the window and every conversation object alive, including drafts, reply/edit and reading state.
@@ -653,8 +689,9 @@ Harbor::PollUiControl()
   if (!m_InDeskView) BeginUiRoute();
 }
 void
-Harbor::SetInitialChat(const std::string& profile, const std::string& conversation)
+Harbor::SetInitialChat(const std::string& profile, const std::string& conversation, const std::string& message)
 {
+  m_InitialMessage = message;
   m_InitialChat = Key(profile, conversation);
   m_InitialProfile = profile;
   m_InitialRouteStatus = "Opening requested conversation…";
@@ -744,7 +781,9 @@ Harbor::Run()
     if (m_InitialRouteUntil && now >= m_InitialRouteUntil)
     {
       m_InitialRouteUntil = 0;
-      m_InitialRouteStatus = "Requested conversation unavailable. No other chat was opened. Ctrl+R retries; Ctrl+K chooses another.";
+      m_InitialRouteStatus = UsesNativeDuetPicker()
+        ? "Requested conversation unavailable. No other chat was opened. Ctrl+R retries."
+        : "Requested conversation unavailable. No other chat was opened. Ctrl+R retries; Ctrl+K chooses another.";
       if (m_ControlReply >= 0)
         FinishUiRoute("Conversation unavailable; previous chat and drafts kept");
       m_Dirty = true;
@@ -982,6 +1021,7 @@ Harbor::LoadState()
 bool
 Harbor::SaveState(bool force)
 {
+  if (m_Picker.Hosted()) return true;
   std::map<std::string, Conversation> states = m_SavedStates;
   for (const auto& c : m_Chats)
   {
@@ -1113,7 +1153,99 @@ Harbor::ProcessEvents()
   }
   for (auto& e : events)
     Event(e);
+  if (m_ConversationCatalogueDirty)
+  {
+    m_ConversationCatalogueDirty = false;
+    PublishConversationCatalogue();
+  }
 }
+namespace
+{
+void PublishDuetCatalogue(const std::string& path, std::string body, std::string& previous)
+{
+  if (body == previous) return;
+  const auto parent = FileUtil::DirName(path);
+  struct stat directory{};
+  if (lstat(parent.c_str(), &directory) || !S_ISDIR(directory.st_mode) || directory.st_uid != geteuid() || (directory.st_mode & 077)) return;
+  std::string temporary = path + ".XXXXXX";
+  const int fd = mkstemp(&temporary[0]);
+  if (fd < 0) return;
+  size_t offset = 0;
+  while (offset < body.size())
+  {
+    const auto n = write(fd, body.data() + offset, body.size() - offset);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    offset += size_t(n);
+  }
+  const bool closed = close(fd) == 0;
+  if (closed && offset == body.size() && rename(temporary.c_str(), path.c_str()) == 0)
+    previous = std::move(body);
+  else unlink(temporary.c_str());
+}
+
+std::string DuetPickerPreview(const std::string& preview, bool native)
+{
+  // Match the CLI picker: native spoilers are already concealed. Interpret older markup
+  // before handing off a bounded, single display string, and keep it out of diagnostics.
+  const auto text = native ? W(preview) : HarborFormatting::Parse(W(preview)).text;
+  std::wstring display;
+  bool pendingSpace = false;
+  constexpr size_t limit = 192;
+  for (wchar_t ch : text)
+  {
+    if (iswspace(ch) || iswcntrl(ch))
+    {
+      pendingSpace = !display.empty();
+      continue;
+    }
+    if (display.size() >= limit) break;
+    if (pendingSpace && display.size() + 1 < limit) display += L' ';
+    display += ch;
+    pendingSpace = false;
+  }
+  return S(display);
+}
+}
+
+void
+Harbor::PublishConversationCatalogue()
+{
+  const char* configured = getenv("DUET_HARBOR_CATALOGUE");
+  if (!configured || configured[0] != '/' || m_CatalogueReadyProfiles.empty()) return;
+  const char* picker = getenv("DUET_HARBOR_PICKER_SNAPSHOT");
+  const bool wantsPreview = picker && picker[0] == '/';
+  const auto supported = [](const std::string& profile) {
+    return profile.rfind("Telegram_", 0) == 0 || profile.rfind("HarborDemo_", 0) == 0;
+  };
+  for (const auto& profile : m_Protocols)
+    if (supported(profile.first) && !m_CatalogueReadyProfiles.count(profile.first)) return;
+
+  constexpr size_t sizeLimit = 8 * 1024 * 1024;
+  std::string catalogue = "pcl.harbor.conversations.v1\n";
+  std::string snapshot = "pcl.harbor.picker.v1\n";
+  for (const auto& entry : m_Chats)
+  {
+    const auto& c = entry.second;
+    if (!supported(c.profile) || c.name.empty() || c.name == c.id || c.name.size() > 2048) continue;
+    const auto chat = TelegramForum::ChatNumber(c.id);
+    const auto topic = TelegramForum::TopicNumber(c.id);
+    if (!chat || c.id != (topic ? TelegramForum::ConversationId(chat, topic) : StrUtil::NumToHex(chat))) continue;
+    const auto base = StrUtil::NumToHex(chat);
+    auto room = topic ? Name(c.profile, base) : std::string();
+    if (room == base || room.size() > 2048) room.clear();
+    const auto row = StrUtil::StrToHex(HarborRoute::DuetProfile(c.profile)) + '\t' + std::to_string(chat) + '\t' + std::to_string(topic) + '\t' +
+      std::to_string(c.actualLast) + '\t' + StrUtil::StrToHex(c.name) + '\t' + StrUtil::StrToHex(room);
+    catalogue += row + '\n';
+    if (catalogue.size() > sizeLimit) return;
+    if (wantsPreview && snapshot.size() <= sizeLimit)
+      snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\n';
+  }
+  PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
+  if (wantsPreview && snapshot.size() <= sizeLimit)
+    PublishDuetCatalogue(picker, std::move(snapshot), m_LastDuetPickerSnapshot);
+}
+
 void
 Harbor::SortChats()
 {
@@ -1124,8 +1256,9 @@ Harbor::SortChats()
             m_ChatOrder.end(),
             [&](const std::string& a, const std::string& b)
             {
-              return m_Chats[a].last != m_Chats[b].last ? m_Chats[a].last > m_Chats[b].last
-                                                        : m_Chats[a].name < m_Chats[b].name;
+              const auto first = m_Picker.enabled ? m_Chats[a].actualLast : m_Chats[a].last;
+              const auto second = m_Picker.enabled ? m_Chats[b].actualLast : m_Chats[b].last;
+              return first != second ? first > second : m_Chats[a].name < m_Chats[b].name;
             });
 }
 void
@@ -1172,13 +1305,18 @@ Harbor::Merge(Conversation& c, const std::vector<ChatMessage>& messages, bool ou
       }
     }
     c.last = std::max(c.last, m.timeSent);
-    if (m.timeSent >= c.actualLast)
+    if (!m.isDeleted && m.timeSent >= c.actualLast)
     {
-      c.actualLast = m.timeSent;
       const bool attachment = m.text.empty() && !m.fileInfo.empty();
       RichText::Message decoded;
-      c.previewNative = !attachment && RichText::Decode(m.richText, decoded);
-      c.preview = (m.isOutgoing ? "You: " : "") + (attachment ? "Attachment" : RichText::Preview(m.richText, m.text));
+      const bool native = !attachment && RichText::Decode(m.richText, decoded);
+      auto preview = (m.isOutgoing ? "You: " : "") + (attachment ? "Attachment" : RichText::Preview(m.richText, m.text));
+      if (getenv("DUET_HARBOR_CATALOGUE") &&
+          (m.timeSent != c.actualLast || (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (preview != c.preview || native != c.previewNative))))
+        m_ConversationCatalogueDirty = true;
+      c.actualLast = m.timeSent;
+      c.previewNative = native;
+      c.preview = std::move(preview);
     }
   }
   c.order.clear();
@@ -1232,6 +1370,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       for (auto& c : m_Chats)
         c.second.name = Name(c.second.profile, c.second.id);
       SortChats();
+      if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
       break;
     }
     case NewChatsNotifyType:
@@ -1260,14 +1399,20 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           Fetch(c);
       }
       SortChats();
+      if (n->success) m_PickerLoaded = true;
+      if (n->success && getenv("DUET_HARBOR_CATALOGUE"))
+      {
+        m_CatalogueReadyProfiles.insert(p);
+        m_ConversationCatalogueDirty = true;
+      }
       if (!m_InitialChat.empty())
       {
         if (m_InitialRouteUntil && m_Chats.count(m_InitialChat))
           OpenChat(m_InitialChat);
       }
-      else if (!m_RestoreChat.empty() && m_Chats.count(m_RestoreChat))
+      else if (!m_Picker.enabled && !m_RestoreChat.empty() && m_Chats.count(m_RestoreChat))
         OpenChat(m_RestoreChat);
-      else if (!m_DeskParked && m_Current.empty() && !m_ChatOrder.empty())
+      else if (!m_Picker.enabled && !m_DeskParked && m_Current.empty() && !m_ChatOrder.empty())
       {
         auto pending = m_RestoreChat;
         OpenChat(m_ChatOrder.front());
@@ -1402,6 +1547,17 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         auto& deleted = c.messages[n->msgId];
         deleted.id = n->msgId;
         deleted.isDeleted = true;
+        if (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (!deleted.timeSent || deleted.timeSent == c.actualLast))
+        {
+          // A summary without a loaded message has no ID. Drop the preview on a possible
+          // match until the provider supplies a fresh last-message summary.
+          c.preview.clear();
+          c.actualLast = 0;
+          m_ConversationCatalogueDirty = true;
+          auto request = std::make_shared<DeferGetChatDetailsRequest>();
+          request->chatIds = {StrUtil::NumToHex(TelegramForum::ChatNumber(c.id))};
+          Request(p, request);
+        }
         ChatMessage reference;
         reference.quotedChatId = c.id;
         reference.quotedId = n->msgId;
@@ -1545,15 +1701,20 @@ Harbor::Fetch(Conversation& c, bool older, bool automatic)
   c.fetching = true;
   Request(c.profile, r);
 }
-void
+bool
 Harbor::OpenChat(const std::string& key)
 {
+  if (!m_PinnedChat.empty() && key != m_PinnedChat)
+  {
+    Notify("Open that conversation from the workspace to see it here.");
+    return false;
+  }
   HarborTrace::Event("ui.chat.open");
   auto it = m_Chats.find(key);
   if (it == m_Chats.end())
   {
     HarborTrace::Event("ui.chat.opened", {{"outcome", "unavailable"}});
-    return;
+    return false;
   }
   m_ComposerFollowCursor = true;
   if (auto* previous = Current(); previous && !previous->follow &&
@@ -1593,6 +1754,8 @@ Harbor::OpenChat(const std::string& key)
   m_DeskParked = false;
   m_Current = key;
   m_RestoreChat.clear();
+  const auto linkedMessage = key == m_InitialChat ? m_InitialMessage : std::string();
+  m_InitialMessage.clear();
   m_InitialChat.clear();
   m_InitialProfile.clear();
   m_InitialRouteStatus.clear();
@@ -1614,16 +1777,19 @@ Harbor::OpenChat(const std::string& key)
   }
   m_Browse = restoreBrowse;
   m_Media->Stop();
+  if (!linkedMessage.empty()) Visit(m_Current, StrUtil::NumToHex(std::stoll(linkedMessage) << 20));
   m_Dirty = true;
   HarborTrace::Event("ui.chat.opened", {{"account_id", HarborTrace::Token(c.profile)},
     {"conversation_id", HarborTrace::Token(c.id)}, {"view", "conversation"}, {"outcome", "success"}});
+  return true;
 }
 void
 Harbor::Text(int y, int x, int width, const std::wstring& s, int color, bool bold)
 {
   if (y < 0 || y >= m_H || x < 0 || x >= m_W || width < 1)
     return;
-  attrset(COLOR_PAIR(color) | (bold ? A_BOLD : 0));
+  attrset(COLOR_PAIR(color) | (bold ? A_BOLD : 0) |
+          (m_Picker.enabled && (color == Selected || color == SelectedMuted) ? A_REVERSE : 0));
   auto value = Pad(s, std::min(width, m_W - x));
   mvaddnwstr(y, x, value.c_str(), value.size());
 }
@@ -1845,7 +2011,7 @@ Harbor::Draw()
     m_Media->EndFrame();
     return;
   }
-  m_MainX = m_W >= 100 ? 25 : 0;
+  m_MainX = !m_Picker.enabled && !UsesNativeDuetPicker() && m_W >= 100 ? 25 : 0;
   m_MainW = m_W - m_MainX;
   auto* c = Current();
   int textWidth = std::max(1, m_MainW - 11);
@@ -1853,13 +2019,19 @@ Harbor::Draw()
   auto& draftLines = draftLayout.lines;
   m_ComposerRows = std::min(std::max(2, std::min(5, m_H / 4)), std::max(2, int(draftLines.size())));
   m_ComposerY = m_H - 4 - m_ComposerRows;
-  m_Bottom = m_ComposerY - 1;
+  const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
+  m_Top = 3 + chatY;
   const bool replyOrEdit = c && (!c->reply.empty() || !c->editing.empty());
   const bool draftImages = c && !c->draftImages.empty() && c->editing.empty();
-  if (replyOrEdit)
-    --m_Bottom;
-  if (draftImages)
-    --m_Bottom;
+  // Duet shows staged files as thumbnails, up to four rows above the reply context and composer.
+  // Standalone Harbor shows one row of image labels directly above the composer.
+  const bool thumbnails = draftImages && DuetDraftAttachments();
+  const int attachmentBottom = m_ComposerY - (replyOrEdit ? 1 : 0);
+  const int thumbnailRows = thumbnails ? std::clamp(attachmentBottom - m_Top - 3, 0, 4) : 0;
+  if (thumbnails)
+    m_Bottom = attachmentBottom - thumbnailRows - 1;
+  else
+    m_Bottom = m_ComposerY - 1 - int(replyOrEdit) - int(draftImages);
   // Approved indicator A: one count-only bar in the spacer row directly above the composer (and any
   // reply context), so neither the draft nor the reading position moves when it appears.
   bool newBar = c && !c->follow && c->unseen > 0;
@@ -1868,12 +2040,17 @@ Harbor::Draw()
   // the latest message from the bubble, without moving messages when activity starts or stops.
   const int typingY = m_Bottom - 1;
   --m_Bottom;
-  const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
-  m_Top = 3 + chatY;
   bkgd(COLOR_PAIR(Base));
   erase();
   m_Hits.clear();
   m_CopyCells.clear();
+  if (m_Picker.enabled)
+  {
+    DrawMenu();
+    refresh();
+    m_Media->EndFrame();
+    return;
+  }
   // The current chat is the first row; only a not-yet-connected state takes space on the account row.
   const int titleHint = m_CommandHint == 0 ? 17 : 0;
   Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, c ? W(c->name) : L"Connecting…", Accent, true);
@@ -2152,15 +2329,18 @@ Harbor::Draw()
       }
     }
     if (replyOrEdit)
-      Text(m_ComposerY - 1 - int(draftImages),
+      Text(m_ComposerY - 1 - int(draftImages && !thumbnails),
            m_MainX + 2,
            m_MainW - 4,
            !c->editing.empty() ? L"Editing your message · Esc cancels"
                                : Ellipsis(ReplyContext(*c), std::max(1, m_MainW - 4)),
            Accent);
-    if (draftImages) DrawDraftImages(*c, m_ComposerY - 1);
+    if (draftImages && !thumbnails) DrawDraftImages(*c, m_ComposerY - 1);
     for (int row = 0; row < m_ComposerRows + 2; ++row)
       Fill(m_ComposerY + row, m_MainX + 2, m_MainW - 4, Surface);
+    if (thumbnails && m_Menu.empty())
+      DrawDraftThumbnails(*c, thumbnailRows ? attachmentBottom - thumbnailRows : m_ComposerY,
+                          std::max(1, thumbnailRows));
     auto point = CursorPoint(draftLayout, std::min(c->cursor, c->draft.size()), c->cursorAtRowEnd);
     m_ComposerFirstLine = std::max(0, std::min(m_ComposerFirstLine, int(draftLines.size()) - m_ComposerRows));
     if (m_ComposerFollowCursor)
@@ -2519,7 +2699,7 @@ Harbor::Send()
 {
   HarborTrace::Event("ui.send.attempt");
   auto* c = Current();
-  if (c && c->editing.empty() && !c->draftImages.empty())
+  if (c && c->editing.empty() && !c->draftImages.empty() && !(DuetDraftAttachments() && !HarborPaths(c->draft).empty()))
   {
     SendAttachments(c->draftImages);
     return;
@@ -2537,7 +2717,12 @@ Harbor::Send()
   auto paths = HarborPaths(c->draft);
   if (!paths.empty())
   {
-    AttachPreview(paths);
+    if (AttachPreview(paths) && DuetDraftAttachments())
+    {
+      c->draft.clear();
+      c->cursor = 0;
+      c->cursorAtRowEnd = false;
+    }
     return;
   }
   ChatMessage m;
@@ -2597,7 +2782,7 @@ Harbor::Paste(const std::wstring& value)
   auto paths = HarborPaths(value);
   if (paths.empty())
     Insert(value);
-  else if (std::all_of(paths.begin(), paths.end(), [](const std::string& path) {
+  else if (DuetDraftAttachments() || std::all_of(paths.begin(), paths.end(), [](const std::string& path) {
     const auto type = FileUtil::GetMimeType(path);
     return (type.empty() ? Type(path) : type).rfind("image/", 0) == 0;
   }))
@@ -2617,13 +2802,76 @@ Harbor::CloseMenu()
   m_Dirty = true;
 }
 void
-Harbor::Choose(int index)
+Harbor::Choose(int index, bool mouse)
 {
   if (index < 0 || index >= int(m_Options.size()))
     return;
+  if (m_Picker.enabled && m_Menu == "chats")
+  {
+    m_PickerConversation = m_Options[index].key;
+    if (mouse) CompletePicker("float");
+    else PickerDestinations();
+    return;
+  }
   auto run = m_Options[index].run;
   run();
   m_Dirty = true;
+}
+void
+Harbor::SetPicker(const HarborPickerOptions& picker)
+{
+  m_Picker = picker;
+  m_PickerResult = "{\"schema\":\"pcl.duet.picker-result.v1\",\"action\":\"cancel\"}";
+}
+std::string Harbor::PickerResult() const { return m_PickerResult; }
+void Harbor::PickerDestinations()
+{
+  m_Menu = "picker-destination";
+  m_Options.clear(); m_Option = m_MenuOffset = 0;
+  m_Options.push_back({m_Picker.Hosted() ? "Open floating conversation" : "Open conversation", "Enter",
+                      [this] { CompletePicker("float"); }});
+  bool ready = false;
+  for (const auto slot : m_Picker.AvailableSlots(ready))
+    m_Options.push_back({"Place in " + std::to_string(slot), std::to_string(slot),
+                        [this, slot] { CompletePicker("assign", slot); }});
+  if (m_Picker.Hosted() && !ready)
+    m_Options.push_back({"Pane assignments unavailable", "Esc closes", [] {}});
+  m_Dirty = true;
+}
+void Harbor::CompletePicker(const std::string& action, int slot)
+{
+  const auto found = m_Chats.find(m_PickerConversation);
+  if (found == m_Chats.end()) return;
+  if (action == "assign")
+  {
+    bool ready = false;
+    if (!m_Picker.AvailableSlots(ready).count(slot) || !ready) { PickerDestinations(); return; }
+  }
+  const auto& c = found->second;
+  if (!m_Picker.Hosted())
+  {
+    const auto key = m_PickerConversation;
+    m_Picker.enabled = false;
+    CloseMenu(); OpenChat(key); return;
+  }
+  const auto chat = TelegramForum::ChatNumber(c.id);
+  const auto topic = TelegramForum::TopicNumber(c.id);
+  if (!chat) return;
+  auto title = c.name;
+  if (topic)
+  {
+    const auto parent = m_Chats.find(Key(c.profile, StrUtil::NumToHex(chat)));
+    if (parent != m_Chats.end())
+    {
+      const auto prefix = parent->second.name + " > ";
+      if (title.rfind(prefix, 0) == 0) title.erase(0, prefix.size());
+    }
+  }
+  m_PickerResult = "{\"schema\":\"pcl.duet.picker-result.v1\",\"action\":" + HarborTrace::Quote(action) +
+    ",\"chatID\":" + HarborTrace::Quote(std::to_string(chat)) + ",\"topicID\":" + std::to_string(topic) +
+    ",\"profileID\":" + HarborTrace::Quote(getenv("DUET_HARBOR_CATALOGUE") ? HarborRoute::DuetProfile(c.profile) : c.profile) +
+    ",\"title\":" + HarborTrace::Quote(title) + ",\"slot\":" + std::to_string(slot) + "}";
+  m_Running = false;
 }
 void
 Harbor::ChatPicker(bool forward)
@@ -2662,7 +2910,7 @@ Harbor::RebuildPicker(bool preserveSelection)
                               auto body = m_ForwardText;
                               std::string source = Name(m_ForwardProfile, message.senderId);
                               CloseMenu();
-                              OpenChat(key);
+                              if (!OpenChat(key)) return;
                               auto* target = Current();
                               if (target)
                               {
@@ -2841,7 +3089,6 @@ Harbor::Commands()
   m_MenuOffset = 0;
   m_Options = {
     { "Search or pinned messages", "", [this] { SearchPrompt(); } },
-    { "Chats", "Ctrl+K", [this] { ChatPicker(); } },
     { "Jump to latest messages",
       "Ctrl+G",
       [this]
@@ -2902,6 +3149,8 @@ Harbor::Commands()
                          CloseMenu();
                          ReturnBack();
                        } });
+  if (!UsesNativeDuetPicker())
+    m_Options.insert(m_Options.begin() + 1, { "Chats", "Ctrl+K", [this] { ChatPicker(); } });
   auto desk = DeskOptions();
   m_Options.insert(m_Options.begin(), desk.begin(), desk.end());
   m_Dirty = true;
@@ -2914,7 +3163,9 @@ Harbor::Help()
     { "Compose", "Enter sends · Shift+Enter / Ctrl+J newline", [this] { CloseMenu(); } },
     { "Clear chat draft", "Ctrl+C", [this] { CloseMenu(); } },
     { "Commands", "Ctrl+O / Ctrl+/ · / is literal text", [this] { CloseMenu(); } },
-    { "Chats / latest messages", "Ctrl+K / Ctrl+G", [this] { CloseMenu(); } },
+    UsesNativeDuetPicker()
+      ? Option{ "Latest messages", "Ctrl+G", [this] { CloseMenu(); } }
+      : Option{ "Chats / latest messages", "Ctrl+K / Ctrl+G", [this] { CloseMenu(); } },
     { "Browse messages", "Esc · arrows · Enter for actions", [this] { CloseMenu(); } },
     { "Attach / paste", "Ctrl+T files · Ctrl+V clipboard · paste or drop paths", [this] { CloseMenu(); } },
     { "Copy / message tools", "Drag to copy · right-click or Enter for actions", [this] { CloseMenu(); } },
@@ -3250,7 +3501,7 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                         [this, key, id]
                         {
                           CloseMenu();
-                          OpenChat(key);
+                          if (!OpenChat(key)) return;
                           auto* target = Current();
                           if (!target->editing.empty())
                             EndEdit(*target);
@@ -3263,7 +3514,7 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                           [this, key, id]
                           {
                             CloseMenu();
-                            OpenChat(key);
+                            if (!OpenChat(key)) return;
                             auto* target = Current();
                             BeginEdit(*target, id);
                             m_Browse = false;
@@ -3273,7 +3524,8 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
   // until the user reveals it, so neither its secret nor ▒ placeholders reach the composer
   const bool hiddenSpoiler = formatted.spoilers && !c->revealed.count(id);
   const std::wstring forwardText = formatted.native ? formatted.copy : W(message.text);
-  m_Options.push_back({ "Forward",
+  if (m_PinnedChat.empty())
+    m_Options.push_back({ "Forward",
                         "Choose a destination",
                         [this, message, key, hiddenSpoiler, forwardText]
                         {
@@ -3600,8 +3852,7 @@ Harbor::Visit(std::string key, std::string id)
   auto it = m_Chats.find(key);
   if (it == m_Chats.end() || id.empty())
     return;
-  if (m_Current != key)
-    OpenChat(key);
+  if (m_Current != key && !OpenChat(key)) return;
   auto& c = it->second;
   Remember(c);
   if (!c.messages.count(id) || c.messages[id].isDeleted)
@@ -3639,8 +3890,7 @@ Harbor::ReturnBack()
   c->visitUntil = 0;
   if (!mark.returnKey.empty())
   {
-    OpenChat(mark.returnKey);
-    ReturnBack();
+    if (OpenChat(mark.returnKey)) ReturnBack();
     return;
   }
   c->selected = mark.selected;
@@ -4056,6 +4306,8 @@ Harbor::DraftImageCopy(const std::string& path)
   chmod(copy.c_str(), 0600);
   return copy;
 }
+// Standalone Harbor stages images only. With DUET_HARBOR_DRAFT_ATTACHMENTS=1 any readable file is
+// staged in the same list, once per path, so Duet's thumbnails, saved drafts and sends share it.
 void
 Harbor::StageImages(const std::vector<std::string>& paths)
 {
@@ -4066,12 +4318,22 @@ Harbor::StageImages(const std::vector<std::string>& paths)
     Notify("Finish or cancel editing before attaching a new file");
     return;
   }
-  const auto count = c->draftImages.size();
-  for (const auto& path : paths)
-    if (File(path)) c->draftImages.push_back(DraftImageCopy(path));
-  if (c->draftImages.size() == count)
+  const bool duet = DuetDraftAttachments();
+  bool readable = false;
+  for (auto path : paths)
   {
-    Notify("No readable images found");
+    if (path.empty() || path.find('\0') != std::string::npos || !File(path)) continue;
+    readable = true;
+    if (duet)
+    {
+      if (path.front() != '/') path.insert(0, "./");
+      if (std::find(c->draftImages.begin(), c->draftImages.end(), path) != c->draftImages.end()) continue;
+    }
+    c->draftImages.push_back(DraftImageCopy(path));
+  }
+  if (!readable)
+  {
+    Notify(duet ? "No readable attachments found" : "No readable images found");
     return;
   }
   HarborTrace::Event("ui.attachments.staged");
@@ -4080,7 +4342,7 @@ Harbor::StageImages(const std::vector<std::string>& paths)
   c->selected.clear();
   m_Browse = m_MouseDown = m_MouseDragging = m_HasSelection = false;
 }
-void
+bool
 Harbor::AttachPreview(std::vector<std::string> files)
 {
   HarborTrace::Event("ui.attachments.preview");
@@ -4089,16 +4351,22 @@ Harbor::AttachPreview(std::vector<std::string> files)
   {
     CloseMenu();
     Notify("Finish or cancel editing before attaching a new file");
-    return;
+    return false;
   }
   m_Attachments.clear();
   for (auto& file : files)
-    if (File(file))
+    if (File(file) && file.find('\0') == std::string::npos)
       m_Attachments.push_back(file);
   if (m_Attachments.empty())
   {
     Notify("No readable attachments found");
-    return;
+    return false;
+  }
+  if (c && DuetDraftAttachments())
+  {
+    const auto files = std::move(m_Attachments);
+    StageImages(files);
+    return true;
   }
   if (c)
     m_Attachments.insert(m_Attachments.begin(), c->draftImages.begin(), c->draftImages.end());
@@ -4117,6 +4385,7 @@ Harbor::AttachPreview(std::vector<std::string> files)
                   } } };
   m_Filter.clear();
   m_Dirty = true;
+  return true;
 }
 void
 Harbor::SendAttachments(const std::vector<std::string>& files)
@@ -4164,6 +4433,56 @@ Harbor::SendAttachments(const std::vector<std::string>& files)
   m_Attachments.clear();
   CloseMenu();
   Notify("Sending attachments…");
+}
+// Duet's staged files: a thumbnail per file over its name, with × to remove and ‹ › to scroll.
+// Hits use the same types and indexes as DrawDraftImages, so one mouse path handles both.
+void
+Harbor::DrawDraftThumbnails(Conversation& c, int top, int rows)
+{
+  const int width = std::min(16, m_MainW - 8);
+  const size_t visible = std::max(1, (m_MainW - 8) / (width + 1));
+  const size_t count = c.draftImages.size();
+  c.draftImageOffset = std::min(c.draftImageOffset, count - std::min(count, visible));
+  const size_t end = std::min(count, c.draftImageOffset + visible);
+  const int label = top + rows - 1;
+  int x = m_MainX + 4;
+  if (c.draftImageOffset > 0)
+  {
+    Text(label, x - 2, 1, L"‹", Accent);
+    m_Hits.push_back({ label, x - 2, 2, "draft-image-scroll", m_Current, -1 });
+  }
+  for (size_t i = c.draftImageOffset; i < end; ++i, x += width + 1)
+  {
+    const auto& path = c.draftImages[i];
+    const auto type = Type(path);
+    for (int y = top; y < label; ++y)
+      Fill(y, x, width, Surface);
+    if (rows > 1)
+    {
+      const bool video = type.find("video/") == 0;
+      if (video || type.find("image/") == 0)
+        m_Media->RequestImage(path, width, rows - 1, video);
+      const auto* image = m_Media->Image(path, width, rows - 1);
+      if (image && !image->failed)
+        m_Media->DrawImage(*image, top, x, width, rows - 1);
+      else
+        Text(top, x + 1, width - 2, video ? L"▷" : L"▧", Muted);
+    }
+    Fill(label, x, width, Surface);
+    auto name = Safe(W(FileUtil::BaseName(path)));
+    std::replace_if(name.begin(), name.end(), [](wchar_t ch) { return ch == '\n' || ch == '\t'; }, L' ');
+    Text(label, x, width - 2, Ellipsis(name, width - 2), Surface);
+    Text(label, x + width - 1, 1, L"×", Muted);
+    for (int y = top; y <= label; ++y)
+      m_Hits.push_back({ y, x, width - (y == label ? 1 : 0), "draft-image", m_Current, int(i) });
+    m_Hits.push_back({ label, x + width - 1, 1, "draft-image-remove", m_Current, int(i) });
+  }
+  if (end < count)
+  {
+    const int next = m_MainX + m_MainW - 3;
+    Text(label, next, 1, L"›", Accent);
+    m_Hits.push_back({ label, next - 1, 2, "draft-image-scroll", m_Current, 1 });
+  }
 }
 void
 Harbor::OpenLink(const std::string& url)
@@ -4403,11 +4722,11 @@ Harbor::OpenAttachment(const std::string& p, const std::string& chatId, const st
   m_Dirty = true;
 }
 void
-Harbor::OpenPicture(const std::string& path)
+Harbor::OpenPicture(const std::string& path, bool quickLook)
 {
-  m_PreviewOpens.push_back(path);
+  m_PreviewOpens.emplace_back(path, quickLook);
   TryOpenPictures();
-  if (!m_PreviewOpens.empty()) Notify("Opening picture…");
+  if (!m_PreviewOpens.empty()) Notify(quickLook ? "Opening Quick Look…" : "Opening picture…");
 }
 void
 Harbor::TryOpenPictures()
@@ -4415,9 +4734,9 @@ Harbor::TryOpenPictures()
   if (m_PreviewOpens.empty()) return;
   HarborPreviewGuard::Lease guard(false);
   if (guard.busy) return; // queue only this open; input and inspection keep running
-  const auto path = m_PreviewOpens.front(); m_PreviewOpens.pop_front();
+  const auto [path, quickLook] = m_PreviewOpens.front(); m_PreviewOpens.pop_front();
   if (guard.fd < 0) { Notify(guard.error); return; }
-  if (m_Media->Open(path, true))
+  if (m_Media->Open(path, quickLook ? HarborMedia::Viewer::QuickLook : HarborMedia::Viewer::Preview))
   {
     // A successful open is a new event even after exec preserves PID and surface.
     // Microseconds from the boot clock remain exact in the Office numeric decoder.
@@ -4452,12 +4771,16 @@ Harbor::DrawMenu()
   int x = m_MainX + (m_MainW - width) / 2;
   int y =
     4 + (m_AnimatedUntil ? std::max(0, int((m_AnimatedUntil - TimeUtil::GetCurrentTimeMSec()) / 40)) : 0);
-  int stride = compact ? 1 : 2;
-  int maxItems = std::max(1, std::min(picker ? 8 : 1000, (m_H - 10) / stride));
+  int stride = m_Picker.enabled && picker ? 1 + m_Picker.previewLines : compact ? 1 : 2;
+  int maxItems = std::max(1, std::min(picker && !m_Picker.enabled ? 8 : 1000, (m_H - 10) / stride));
   int extra = (m_Menu == "attachments" || m_Menu == "preview") ? std::min(12, m_H / 3) : 0;
   int captionHeight = m_Menu == "attachments" ? 4 : 0;
   int optionsHeight = std::min(maxItems, int(m_Options.size())) * stride;
   int height = std::min(m_H - 5, (picker ? 8 : 5) + optionsHeight + extra + captionHeight + 2);
+  if (m_Picker.enabled)
+  {
+    x = 0; y = 0; width = m_W; height = m_H;
+  }
   if (m_MessageMenuAnchor && (m_Menu == "actions" || m_Menu == "message-tools"))
   {
     x = std::clamp(m_MessageMenuAnchor->first, m_MainX, m_W - width);
@@ -4489,6 +4812,7 @@ Harbor::DrawMenu()
   std::string title = m_Menu == "settings"        ? "Settings"
                       : m_Menu == "appearance"      ? "Appearance"
                       : m_Menu == "chats"           ? "Find a conversation"
+                      : m_Menu == "picker-destination" ? "Open conversation"
                       : m_Menu == "forward"       ? "Forward to…"
                       : m_Menu == "actions"       ? "Message actions"
                       : m_Menu == "message-tools" ? "Message tools"
@@ -4576,20 +4900,28 @@ Harbor::DrawMenu()
       int reserve = std::max(7, Width(right));
       int room = std::max(1, width - 6 - reserve);
       Text(row, x + 2, room, label, color, true);
-      if (width >= 60 && room - Width(label) >= 14 && !m_Options[i].preview.empty())
+      if (!m_Picker.enabled && width >= 60 && room - Width(label) >= 14 && !m_Options[i].preview.empty())
         Text(row, x + 4 + Width(label), room - Width(label) - 2, W(m_Options[i].preview), quiet);
       Text(row, x + width - 2 - reserve, reserve, right, quiet);
+      if (m_Picker.enabled)
+      {
+        const auto preview = Layout(W(m_Options[i].preview), std::max(1, width - 8));
+        for (int line = 0; line < m_Picker.previewLines; ++line)
+          Text(row + 1 + line, x + 4, width - 6,
+               line < int(preview.lines.size()) ? preview.lines[line] : L"", quiet);
+      }
     }
     else
       Text(row, x + 2, width - 4, label, color, true);
     if (!compact)
       Text(row + 1, x + 4, width - 6, W(m_Options[i].hint), quiet);
-    m_Hits.push_back({ row, x + 2, width - 4, "option", std::to_string(i) });
+    for (int line = row; line < row + stride; ++line)
+      m_Hits.push_back({ line, x + 2, width - 4, "option", std::to_string(i) });
   }
   Text(y + height - 2,
        x + 2,
        width - 4,
-       m_Options.empty() ? L"No matches · Esc back" : L"↑↓ · Enter select · Esc close",
+       m_Options.empty() ? (m_Picker.enabled && !m_PickerLoaded ? L"Loading conversations… · Esc close" : L"No matches · Esc close") : L"↑↓ · Enter select · Esc close",
        Dialog);
   if (captionY >= 0)
   {
@@ -4617,6 +4949,10 @@ Harbor::KeyPress(wint_t k)
     m_MouseDown = m_MouseDragging = m_HasSelection = false;
     if (k == 27)
       return;
+  }
+  if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
+  {
+    CompletePicker("assign", k - '0'); return;
   }
   if (!m_KeyIsSpecial && k >= 32 && k != 127)
   {
@@ -4733,7 +5069,7 @@ Harbor::KeyPress(wint_t k)
   }
   if (k == FindKey || k == 11)
   {
-    ChatPicker();
+    if (!UsesNativeDuetPicker()) ChatPicker();
     return;
   }
   if (!m_Menu.empty())
@@ -4751,6 +5087,7 @@ Harbor::KeyPress(wint_t k)
       return;
     if (k == 27)
     {
+      if (m_Picker.enabled) { m_Running = false; return; }
       CloseMenu();
       return;
     }
@@ -5214,7 +5551,7 @@ Harbor::Mouse(const MEVENT& e, bool wheelDown, int wheelTicks)
   }
   if (m_Menu.empty())
   {
-    const auto imageHit = e.y == m_ComposerY - 1 && c && !c->draftImages.empty()
+    const auto imageHit = c && !c->draftImages.empty()
       ? std::find_if(m_Hits.begin(), m_Hits.end(), [&](const Hit& hit) {
           return hit.value == m_Current && hit.type.rfind("draft-image", 0) == 0 &&
             e.y == hit.y && e.x >= hit.x && e.x < hit.x + hit.w;
@@ -5250,7 +5587,13 @@ Harbor::Mouse(const MEVENT& e, bool wheelDown, int wheelTicks)
           c->draftImageOffset = c->draftImages.empty() ? 0 : std::min(c->draftImageOffset, c->draftImages.size() - 1);
         }
         else if (File(c->draftImages[pressed.code]))
-          OpenPicture(c->draftImages[pressed.code]);
+        {
+          // Photos and PDFs open in Preview; any other staged file opens in Quick Look.
+          const auto& path = c->draftImages[pressed.code];
+          auto type = FileUtil::GetMimeType(path);
+          if (type.empty()) type = Type(path);
+          OpenPicture(path, type != "application/pdf" && type.find("image/") != 0);
+        }
         else
           Notify("This image is unavailable");
       }
@@ -5392,12 +5735,12 @@ Harbor::Mouse(const MEVENT& e, bool wheelDown, int wheelTicks)
       Commands();
     else if (hit.type == "latest")
       Latest();
-    else if (hit.type == "chats")
+    else if (hit.type == "chats" && !UsesNativeDuetPicker())
       ChatPicker();
     else if (hit.type == "chat")
       OpenChat(hit.value);
     else if (hit.type == "option")
-      Choose(std::stoi(hit.value));
+      Choose(std::stoi(hit.value), true);
     else if (hit.type == "reply-quote" && c)
     {
       m_Browse = false;
@@ -5489,9 +5832,12 @@ Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::s
   m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation);
 }
 void
-Ui::SetInitialChat(const std::string& profile, const std::string& conversation)
+Ui::SetPicker(const HarborPickerOptions& picker) { m_Harbor->SetPicker(picker); }
+std::string Ui::PickerResult() const { return m_Harbor->PickerResult(); }
+void
+Ui::SetInitialChat(const std::string& profile, const std::string& conversation, const std::string& message)
 {
-  m_Harbor->SetInitialChat(profile, conversation);
+  m_Harbor->SetInitialChat(profile, conversation, message);
 }
 void
 Ui::RunKeyDump()

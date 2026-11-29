@@ -24,6 +24,72 @@ DemoRouteChat()
   HarborRoute::Validate(target);
   return TelegramForum::ChatNumber(target.conversation);
 }
+// The standalone Harbor fixture keeps its original IDs and stories. The fork's
+// fixture uses the same shared route IDs as its desktop and Android test clients.
+struct DuetMessage
+{
+  const char* sender;
+  const char* text;
+};
+struct DuetChat
+{
+  int64_t roomId;
+  int32_t topicId;
+  const char* room;
+  const char* title;
+  int minutesAgo;
+  std::vector<DuetMessage> messages;
+
+  std::string Id() const { return topicId ? TelegramForum::ConversationId(roomId, topicId) : StrUtil::NumToHex(roomId); }
+  std::string Name() const { return topicId ? std::string(room) + " > " + title : room; }
+};
+constexpr int64_t AgentsRoom = -100123450002LL;
+std::vector<DuetChat>
+DuetChats()
+{
+  const auto pcL = DemoRouteChat();
+  return {
+    { pcL, 0, "Papercut Labs", "", 55, {
+      { "kleya", "Workspace trial is ready for a first pass. Use this group for anything that affects more than one team." },
+      { "self", "I'll keep the focused questions in each topic." },
+    } },
+    { pcL, 550, "Papercut Labs", "Doug", 2, {
+      { "doug", "Two things are ready for you. The Org Walk draft has one decision left, and the Prospaq team has a revised shortlist." },
+      { "self", "Bring me the Org Walk decision first. I can read the shortlist afterward." },
+      { "doug", "I'll keep the shortlist on hand. The question for the walk is who owns the return when a handoff crosses teams." },
+    } },
+    { pcL, 421, "Papercut Labs", "Org Walk", 9, {
+      { "kleya", "I moved the handoff example next to the rule it illustrates. I used an internal handoff so the example can stand on its own." },
+      { "self", "Give me the point where ownership changes." },
+      { "kleya", "Ownership changes when the receiving lead accepts the outcome and its conditions in writing." },
+    } },
+    { pcL, 712, "Papercut Labs", "Keys & Accounts", 38, {
+      { "keys", "The account inventory now shows which quota figures were refreshed and which are still from the previous read." },
+      { "self", "Keep the older figures visible with their age. I need to distinguish a missing read from a low balance." },
+      { "keys", "I’ll keep both values in separate columns." },
+    } },
+    { AgentsRoom, 0, "Papercut Agents", "", 720, {
+      { "amelia", "The engagement notes have moved into their own topics. Keep the shared client questions here." },
+    } },
+    { AgentsRoom, 610, "Papercut Agents", "Prospaq", 17, {
+      { "amelia", "The shortlist is down to six. Three matches have an operations lead who can sponsor a trial." },
+      { "self", "Show me the three with a named sponsor." },
+      { "amelia", "They’re grouped at the top with the problem each person is trying to solve." },
+    } },
+    { pcL, 1, "Papercut Labs", "General", 260, {
+      { "doug", "Please leave the test workspaces as you found them after the review." },
+      { "self", "I’ll keep the demo assignments isolated." },
+    } },
+    { pcL, 2, "Papercut Labs", "Lead A", 130, {
+      { "leo", "The workspace checks are done. The newer build kept the draft during the switch." },
+      { "self", "Attach the observation so the other device can be checked against it." },
+    } },
+    { pcL, 3, "Papercut Labs", "Lead B", 980, {
+      { "asha", "The two panes can take different assignments now." },
+      { "self", "Keep a report of what happens when both devices update the same pane." },
+    } },
+  };
+}
 // UTF-16 length, the unit native ranges use
 int32_t
 U16(const std::string& utf8)
@@ -105,11 +171,47 @@ HarborDemo::Seed()
   }
   if (getenv("HARBOR_DEMO_TOPICS"))
   {
-    const std::string parent = getenv("HARBOR_DEMO_ROUTES") ? StrUtil::NumToHex(DemoRouteChat()) : "hive";
-    const auto topic = [&](int32_t id) { return getenv("HARBOR_DEMO_ROUTES") ? TelegramForum::ConversationId(DemoRouteChat(), id) : parent + "#" + std::to_string(id); };
-    add(parent, "leo", "Parent group history.", 10);
+    if (getenv("HARBOR_DEMO_ROUTES") && getenv("DUET_HARBOR_CATALOGUE"))
+    {
+      const auto now = TimeUtil::GetCurrentTimeMSec();
+      for (const auto& chat : DuetChats())
+      {
+        const auto id = chat.Id();
+        for (size_t i = 0; i < chat.messages.size(); ++i)
+        {
+          const auto& message = chat.messages[i];
+          add(id, message.sender, message.text, 0);
+          const auto age = chat.minutesAgo + int64_t(chat.messages.size() - i - 1) * 3;
+          m_Messages[id].back().timeSent = now - age * 60000;
+        }
+      }
+    }
+    else
+    {
+      const bool routed = getenv("HARBOR_DEMO_ROUTES");
+      const auto parent = routed ? StrUtil::NumToHex(DemoRouteChat()) : "hive";
+      const auto topic = [&](int32_t id) { return routed ? TelegramForum::ConversationId(DemoRouteChat(), id) : parent + "#" + std::to_string(id); };
+      add(parent, "leo", "Parent group history.", 10);
+      add(topic(421), "leo", "Topic-specific history for the Desk conversation.", 100);
+      add(topic(550), "asha", "A different topic with separate history.", 90);
+    }
+  }
+  if (getenv("HARBOR_DEMO_LINKS")) {
+    const auto topic = [&](int id) { return TelegramForum::ConversationId(DemoRouteChat(), id); };
+    m_Messages[topic(421)].clear(); m_Messages[topic(550)].clear();
     add(topic(421), "leo", "Topic-specific history for the Desk conversation.", 100);
+    m_Messages[topic(421)].back().id = StrUtil::NumToHex(int64_t(100) << 20);
+    for (int index = 101; index <= 130; ++index) {
+      add(topic(421), "leo", "Later message " + std::to_string(index), index);
+      m_Messages[topic(421)].back().id = StrUtil::NumToHex(int64_t(index) << 20);
+    }
     add(topic(550), "asha", "A different topic with separate history.", 90);
+    m_Messages[topic(550)].back().id = StrUtil::NumToHex(int64_t(90) << 20);
+    add(topic(550), "leo", "Open the linked Desk message.", 91);
+    RichText::Message link; link.text = "Open the linked Desk message.";
+    const char* linkURL = getenv("HARBOR_DEMO_LINK_URL");
+    link.entities.push_back({RichText::TextUrl, 9, 19, linkURL ? linkURL : "https://t.me/c/12345/421/100"});
+    m_Messages[topic(550)].back().richText = RichText::Encode(link);
   }
   // Load a substantial offline conversation without synthesizing terminal sends.
   // Input-latency checks use the normal history response and native renderer.
@@ -496,16 +598,37 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
       if (getenv("HARBOR_DEMO_TOPICS"))
       {
         const bool routed = getenv("HARBOR_DEMO_ROUTES");
-        const std::string parent = routed ? StrUtil::NumToHex(DemoRouteChat()) : "hive";
-        for (auto pair : std::vector<std::pair<std::string, std::string>>{
-               { parent, routed ? "Routed group" : "Team forum" },
-               { routed ? TelegramForum::ConversationId(DemoRouteChat(), 421) : "hive#421", routed ? "Routed group > Agent" : "Team forum > Desk planning — DEMO-421" },
-               { routed ? TelegramForum::ConversationId(DemoRouteChat(), 550) : "hive#550", routed ? "Routed group > Doug" : "Team forum > Infrastructure" } })
+        if (routed && getenv("DUET_HARBOR_CATALOGUE"))
         {
-          ContactInfo topic;
-          topic.id = pair.first;
-          topic.name = pair.second;
-          n->contactInfos.push_back(topic);
+          for (const auto& chat : DuetChats())
+          {
+            ContactInfo contact;
+            contact.id = chat.Id();
+            contact.name = chat.Name();
+            n->contactInfos.push_back(contact);
+          }
+          for (const auto& sender : std::vector<std::pair<const char*, const char*>>{
+                 { "doug", "Doug" }, { "amelia", "Amelia" }, { "keys", "Keys" } })
+          {
+            ContactInfo contact;
+            contact.id = sender.first;
+            contact.name = sender.second;
+            n->contactInfos.push_back(contact);
+          }
+        }
+        else
+        {
+          const auto parent = routed ? StrUtil::NumToHex(DemoRouteChat()) : "hive";
+          for (const auto& entry : std::vector<std::pair<std::string, std::string>>{
+                 { parent, routed ? "Routed group" : "Team forum" },
+                 { routed ? TelegramForum::ConversationId(DemoRouteChat(), 421) : "hive#421", routed ? "Routed group > Agent" : "Team forum > Desk planning — DEMO-421" },
+                 { routed ? TelegramForum::ConversationId(DemoRouteChat(), 550) : "hive#550", routed ? "Routed group > Doug" : "Team forum > Infrastructure" } })
+          {
+            ContactInfo topic;
+            topic.id = entry.first;
+            topic.name = entry.second;
+            n->contactInfos.push_back(topic);
+          }
         }
       }
       Emit(n);
@@ -530,11 +653,22 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
           c.isPinned = true;
           c.lastMessageTime = 8000000000000000000LL;
         }
-        c.isUnread = c.id == "marina";
+        const auto topic = TelegramForum::TopicNumber(c.id);
+        c.isUnread = c.id == "marina" || (getenv("DUET_HARBOR_CATALOGUE") && (topic == 550 || topic == 712));
         n->chatInfos.push_back(c);
       }
       Emit(n);
       break;
+    }
+    case ResolveTelegramLinkRequestType:
+    {
+      auto r = std::static_pointer_cast<ResolveTelegramLinkRequest>(request);
+      auto n = std::make_shared<ResolveTelegramLinkNotify>(m_Id); n->requestId = r->requestId;
+      if (getenv("HARBOR_DEMO_ROUTES") && (r->username == "duet_demo" || r->url.find("t.me/duet_demo/") != std::string::npos)) {
+        n->chat = std::to_string(DemoRouteChat()); n->success = true;
+        if (r->username.empty()) { n->topic = "421"; n->message = "100"; }
+      } else n->error = "Demo link unavailable";
+      Emit(n); break;
     }
     case GetMessageRequestType:
     {
