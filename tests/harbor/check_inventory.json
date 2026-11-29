@@ -220,6 +220,9 @@
     ],
     "duet_draft_order": [
       "tests/harbor/duet_draft_order_smoke.py"
+    ],
+    "duet_slot_state": [
+      "tests/harbor/slotstate_test.cpp"
     ]
   }
 }

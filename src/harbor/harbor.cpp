@@ -9,6 +9,7 @@
 #include "format.h"
 #include "media.h"
 #include "previewguard.h"
+#include "slotstate.h"
 #include "messagecache.h"
 #include "protocolutil.h"
 #include "strutil.h"
@@ -710,8 +711,9 @@ Harbor::StatePath() const
   if (!m_RestartStateId.empty())
     return FileUtil::GetApplicationDir() + "/harbor-state.window-" + m_RestartStateId;
   // Duet opens each chat in its own window; its state follows the conversation, not the free slot.
-  if (!m_DuetStateKey.empty())
-    return FileUtil::GetApplicationDir() + "/harbor-state.duet-" + StrUtil::StrToHex(m_DuetStateKey);
+  // A Duet window with no chat assigned keeps no state at all.
+  if (getenv("DUET_HARBOR_CATALOGUE"))
+    return HarborSlotState::DuetPath(FileUtil::GetApplicationDir(), m_DuetStateKey, StrUtil::StrToHex(m_DuetStateKey));
   const auto stable = StableStatePath();
   return stable.empty() ? LegacyStatePath() : stable;
 }
@@ -884,10 +886,21 @@ Harbor::LoadState()
   const char* resume = getenv("HARBOR_RESTART_STATE_ID");
   if (resume && strlen(resume) == 32 && std::all_of(resume, resume + 32, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
     m_RestartStateId = resume;
-  if (getenv("DUET_HARBOR_CATALOGUE")) m_DuetStateKey = m_InitialChat;
+  const bool duet = getenv("DUET_HARBOR_CATALOGUE") != nullptr;
+  if (duet)
+  {
+    m_DuetStateKey = m_InitialChat;
+    HarborSlotState::Archive(FileUtil::GetApplicationDir());
+    // No chat, no state: an unassigned slot shows no conversation, not the latest chat, and loads no
+    // draft written for another chat.
+    if (m_DuetStateKey.empty())
+    {
+      m_DeskParked = true;
+      m_InitialRouteStatus = "No chat is assigned to this pane.";
+      return;
+    }
+  }
   std::ifstream input(StatePath());
-  // A Duet chat's first window after the change reads the slot file it used before, so no draft is lost.
-  if (!m_DuetStateKey.empty() && !input) input.open(LegacyStatePath());
   // AcquireSlot holds this UI's numeric slot lock until exit. Never inspect another slot.
   // Read its previous state once; all writes for an update-opted surface use the stable path.
   if (!StableStatePath().empty())
@@ -897,7 +910,7 @@ Harbor::LoadState()
       m_StableStateUsable = S_ISREG(info.st_mode) && bool(input);
     else if (errno != ENOENT)
       m_StableStateUsable = false;
-    else if (m_Remote)
+    else if (m_Remote && !duet)
     {
       if (lstat(LegacyStatePath().c_str(), &info) == 0)
       {
@@ -1027,7 +1040,7 @@ Harbor::LoadState()
 bool
 Harbor::SaveState(bool force)
 {
-  if (m_Picker.Hosted()) return true;
+  if (m_Picker.Hosted() || StatePath().empty()) return true;
   std::map<std::string, Conversation> states = m_SavedStates;
   for (const auto& c : m_Chats)
   {
@@ -2059,7 +2072,7 @@ Harbor::Draw()
   }
   // The current chat is the first row; only a not-yet-connected state takes space on the account row.
   const int titleHint = m_CommandHint == 0 ? 17 : 0;
-  Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, c ? W(c->name) : L"Connecting…", Accent, true);
+  Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, c ? W(c->name) : (m_DeskParked ? L"No chat" : L"Connecting…"), Accent, true);
   const std::wstring connection = !m_AuthOwner.empty()  ? L"● authenticating"
                                   : m_Connected.empty() ? L"○ connecting"
                                                         : L"";
