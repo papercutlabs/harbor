@@ -45,6 +45,20 @@ Harbor is the native Telegram TUI in this nchat fork. It shares nchat's Telegram
 | Search this conversation or topic | Commands → Search or pinned messages; type, then Enter (searches Telegram) |
 | Visit pinned messages | Commands → Search or pinned messages → Pinned messages (opening never pins or unpins) |
 | React, open links, spoilers, quotes | Message actions → More message tools → React…, Open a link…, Reveal spoiler, Expand quote |
+| Press a message's buttons | Click a button; or Tab reaches the newest buttons (the selected message's while browsing), arrows or Tab move, Enter presses, Esc or typing returns to the draft |
+| Button key | Commands → Settings → Button key: Tab (default), Ctrl+N or Off |
+| Button ends | Commands → Settings → Button ends: Rounded (default) or Square |
+
+Telegram's inline buttons sit under their message in the bot's rows; buttons on older messages are drawn quieter.
+A callback button reads "…" until the bot answers, and the answer shows on the status line (wrapping onto the row
+above it when it is long). Link and login buttons open as message links do, copy buttons copy, and any other kind
+says on the status line what pressing it does or that Harbor cannot. Rounded ends use Powerline's half-circle glyphs,
+which Ghostty draws itself; pick Square in a terminal whose font lacks them.
+
+The button key offers no Option chord. An Option chord reaches Harbor only when the terminal sends Option as Alt:
+Ghostty's `macos-option-as-alt`, which Duet does not set, so Ghostty sends it only on the U.S. and U.S. International
+layouts and types a character on any other. Anyone who binds an Option key to Harbor sets `macos-option-as-alt` in
+their Ghostty config first.
 
 ## Formatting
 

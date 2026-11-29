@@ -223,6 +223,9 @@
     ],
     "duet_slot_state": [
       "tests/harbor/slotstate_test.cpp"
+    ],
+    "inline_buttons": [
+      "tests/harbor/buttons_test.cpp"
     ]
   }
 }

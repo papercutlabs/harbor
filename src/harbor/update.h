@@ -11,7 +11,7 @@ namespace HarborUpdate
 inline const char*
 Version()
 {
-  return "0.1.39";
+  return "0.1.40";
 }
 inline std::string&
 RestartTarget()

@@ -132,6 +132,9 @@ enum MessageType
   SearchMessagesNotifyType,
   ResolveTelegramLinkRequestType,
   ResolveTelegramLinkNotifyType,
+  SendCallbackQueryRequestType,
+  CallbackQueryAnswerNotifyType,
+  MessageKeyboardNotifyType,
 };
 
 struct ContactInfo
@@ -199,6 +202,35 @@ struct Reactions
   }
 };
 
+// One Telegram inline keyboard button (a message's reply markup). data is the callback payload
+// for Callback, the address for Url, LoginUrl and WebApp, the text for CopyText and the query for
+// SwitchInline; other kinds carry none.
+enum InlineButtonKind
+{
+  InlineButtonCallback = 0,
+  InlineButtonUrl,
+  InlineButtonLoginUrl,
+  InlineButtonWebApp,
+  InlineButtonCallbackWithPassword,
+  InlineButtonCallbackGame,
+  InlineButtonSwitchInline,
+  InlineButtonBuy,
+  InlineButtonUser,
+  InlineButtonCopyText,
+  InlineButtonDisabled,
+  InlineButtonOther,
+};
+
+struct InlineButton
+{
+  std::string text;
+  int kind = InlineButtonOther;
+  std::string data;
+  bool operator==(const InlineButton& o) const { return text == o.text && kind == o.kind && data == o.data; }
+};
+
+using InlineKeyboard = std::vector<std::vector<InlineButton>>;
+
 struct ChatMessage
 {
   std::string id;
@@ -222,6 +254,9 @@ struct ChatMessage
   bool isDeleted = false;
   bool isPinned = false;
   bool hasMention = false; // only required for tgchat, not db cached
+  // Telegram inline buttons, rows of columns; not db cached. The Harbor session wire carries them in
+  // a MessageKeyboardNotify after the message itself, so older session backends stay compatible.
+  InlineKeyboard inlineKeyboard;
 };
 
 enum DownloadFileAction
@@ -493,6 +528,17 @@ class GetGroupMembersRequest : public RequestMessage
 public:
   virtual MessageType GetMessageType() const { return GetGroupMembersRequestType; }
   std::string chatId;
+};
+
+// Presses a callback button: Telegram sends the callback query to the message's bot and returns
+// the bot's answer as a CallbackQueryAnswerNotify for this request.
+class SendCallbackQueryRequest : public RequestMessage
+{
+public:
+  MessageType GetMessageType() const override { return SendCallbackQueryRequestType; }
+  std::string chatId;
+  std::string msgId;
+  std::string data;
 };
 
 // Service messages
@@ -827,4 +873,31 @@ public:
   MessageType GetMessageType() const override { return ResolveTelegramLinkNotifyType; }
   bool success = false;
   std::string chat, topic, message, error;
+};
+
+class CallbackQueryAnswerNotify : public ServiceMessage
+{
+public:
+  explicit CallbackQueryAnswerNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  MessageType GetMessageType() const override { return CallbackQueryAnswerNotifyType; }
+  std::string chatId;
+  std::string msgId;
+  bool success = false;
+  std::string text; // the bot's answer, shown briefly; may be empty
+  bool showAlert = false;
+  std::string url;
+  std::string error;
+};
+
+// The inline keyboards of messages just sent in a NewMessagesNotify, sent after it on the Harbor
+// session wire. A message absent here has none.
+class MessageKeyboardNotify : public ServiceMessage
+{
+public:
+  explicit MessageKeyboardNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  MessageType GetMessageType() const override { return MessageKeyboardNotifyType; }
+  std::string chatId;
+  std::vector<std::pair<std::string, InlineKeyboard>> keyboards;
 };

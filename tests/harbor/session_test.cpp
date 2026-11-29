@@ -114,6 +114,9 @@ Requests()
   out.push_back(search);
   auto link = std::make_shared<ResolveTelegramLinkRequest>(); link->url = "https://t.me/c/123/42"; link->username = "public_name";
   out.push_back(link);
+  auto press = std::make_shared<SendCallbackQueryRequest>();
+  press->chatId = "-100123#20"; press->msgId = "m"; press->data = std::string("step:4:5:next\0\xff", 15);
+  out.push_back(press);
   for (size_t i = 0; i < out.size(); ++i)
     out[i]->requestId = 0x0000000700000000ULL + i + 1;
   return out;
@@ -168,6 +171,18 @@ Notifies()
   out.push_back(search);
   auto link = std::make_shared<ResolveTelegramLinkNotify>(p); link->success = true; link->chat = "-100123"; link->topic = "20"; link->message = "42"; link->error = "provider error";
   out.push_back(link);
+  auto answer = std::make_shared<CallbackQueryAnswerNotify>(p);
+  answer->chatId = "c"; answer->msgId = "m"; answer->success = true; answer->text = "Click received.";
+  answer->showAlert = true; answer->url = "https://example.com/game"; answer->error = "e";
+  out.push_back(answer);
+  auto keyboards = std::make_shared<MessageKeyboardNotify>(p);
+  keyboards->chatId = "c";
+  keyboards->keyboards = { { "m", { { { "Explain more", InlineButtonCallback, "step:4:5:more" },
+                                      { "Next", InlineButtonCallback, "step:4:5:next" } },
+                                    { { "Open", InlineButtonUrl, "https://example.com" },
+                                      { "Copy", InlineButtonCopyText, "x" } } } },
+                           { "n", { { { "Off", InlineButtonDisabled, "" } } } } };
+  out.push_back(keyboards);
   for (size_t i = 0; i < out.size(); ++i)
     out[i]->requestId = 0x0000000900000000ULL + i + 1;
   return out;
@@ -195,6 +210,7 @@ static void RequestFields(const std::shared_ptr<RequestMessage>& original, const
     REQUEST(GetAvailableReactionsRequest) SAME(chatId); SAME(msgId); break; }
     REQUEST(SendReactionRequest) SAME(chatId); SAME(senderId); SAME(msgId); SAME(emoji); SAME(prevEmoji); break; }
     REQUEST(SearchMessagesRequest) SAME(chatId); SAME(query); SAME(pinned); SAME(limit); SAME(token); break; }
+    REQUEST(SendCallbackQueryRequest) SAME(chatId); SAME(msgId); SAME(data); break; }
     default: assert(false);
   }
 #undef REQUEST
@@ -233,6 +249,9 @@ static void NotifyFields(const std::shared_ptr<ServiceMessage>& original, const 
       SAME(reactions.needConsolidationWithCache); SAME(reactions.updateCountBasedOnSender); SAME(reactions.replaceCount); break; }
     NOTIFY(AvailableReactionsNotify) SAME(chatId); SAME(msgId); SAME(emojis); SAME(success); break; }
     NOTIFY(ResolveTelegramLinkNotify) SAME(success); SAME(chat); SAME(topic); SAME(message); SAME(error); break; }
+    NOTIFY(CallbackQueryAnswerNotify)
+      SAME(chatId); SAME(msgId); SAME(success); SAME(text); SAME(showAlert); SAME(url); SAME(error); break; }
+    NOTIFY(MessageKeyboardNotify) SAME(chatId); SAME(keyboards); break; }
     NOTIFY(SearchMessagesNotify)
       SAME(success); SAME(error); SAME(chatId); SAME(query); SAME(pinned); SAME(token); SAME(totalCount);
       assert(a->chatMessages.size() == b->chatMessages.size());
@@ -261,7 +280,7 @@ CodecTests()
     assert(!DecodeRequest(a + '\0'));
     ++requests;
   }
-  assert(requests == 14);
+  assert(requests == 15);
   for (auto& n : Notifies())
   {
     std::string a, b;
@@ -276,7 +295,7 @@ CodecTests()
     assert(!DecodeNotify(a + '\0'));
     ++notifies;
   }
-  assert(notifies == 14);
+  assert(notifies == 16);
 
   // Explicit rich, quote, file and reaction fields survive.
   auto send = std::static_pointer_cast<SendMessageRequest>(Requests()[4]);
@@ -850,7 +869,7 @@ VersionTests()
 {
   // Preserve exact-version semantics, even for a future build's own identical peer.
   for (const std::string version : { "0.1.21", "0.1.22", "0.1.23", "0.1.24", "0.1.25", "0.1.26", "0.1.27", "0.1.28",
-                                    "0.1.29", "0.1.30", "0.1.31", "0.1.32", "0.1.33", "0.1.34", "0.1.35", "0.1.36", "0.1.37", "0.1.38", "0.1.39" })
+                                    "0.1.29", "0.1.30", "0.1.31", "0.1.32", "0.1.33", "0.1.34", "0.1.35", "0.1.36", "0.1.37", "0.1.38", "0.1.39", "0.1.40" })
     assert(HarborSession::CompatibleVersions(version, version));
   assert(HarborSession::CompatibleVersions("0.1.23", "0.1.22"));
   assert(HarborSession::CompatibleVersions("0.1.24", "0.1.22"));
@@ -886,7 +905,7 @@ VersionTests()
   assert(HarborSession::CompatibleVersions("0.1.37", "0.1.36"));
   const std::string versions[] = { "0.1.21", "0.1.22", "0.1.23", "0.1.24", "0.1.25", "0.1.26", "0.1.27", "0.1.28",
                                    "0.1.29", "0.1.30", "0.1.31", "0.1.32", "0.1.33", "0.1.34", "0.1.35", "0.1.36", "0.1.37", "0.1.38",
-                                   "0.1.39", "1.0.0", "unknown", "" };
+                                   "0.1.39", "0.1.40", "1.0.0", "unknown", "" };
   for (const auto& client : versions)
     for (const auto& backend : versions)
     {
@@ -912,12 +931,15 @@ VersionTests()
                                                     backend == "0.1.34" || backend == "0.1.35" || backend == "0.1.36" || backend == "0.1.37")) ||
                             (client == "0.1.39" && (backend == "0.1.31" || backend == "0.1.32" || backend == "0.1.33" ||
                                                     backend == "0.1.34" || backend == "0.1.35" || backend == "0.1.36" || backend == "0.1.37" ||
-                                                    backend == "0.1.38"));
+                                                    backend == "0.1.38")) ||
+                            (client == "0.1.40" && (backend == "0.1.31" || backend == "0.1.32" || backend == "0.1.33" ||
+                                                    backend == "0.1.34" || backend == "0.1.35" || backend == "0.1.36" || backend == "0.1.37" ||
+                                                    backend == "0.1.38" || backend == "0.1.39"));
       assert(HarborSession::CompatibleVersions(client, backend) == expected);
     }
   assert(!HarborSession::CompatibleVersions("0.1.23", "0.1.22.1"));
   assert(!HarborSession::CompatibleVersions("0.1.23", "v0.1.22"));
-  std::cout << "session versions: exact equality and only the verified directional 23/24/25/26/27/28/29/30/31/32/33/34/35/36/37/38/39 upgrade pairs\n";
+  std::cout << "session versions: exact equality and only the verified directional 23/24/25/26/27/28/29/30/31/32/33/34/35/36/37/38/39/40 upgrade pairs\n";
 }
 
 int
