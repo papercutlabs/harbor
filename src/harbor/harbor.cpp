@@ -1811,7 +1811,10 @@ Harbor::BuildRows()
   if (!c)
     return;
   int width = std::max(8, m_MainW - 10);
-  std::string previousDay;
+  std::string previousDay, newestButtons;
+  for (auto it = c->order.rbegin(); newestButtons.empty() && it != c->order.rend(); ++it)
+    if (!c->messages[*it].inlineKeyboard.empty())
+      newestButtons = *it;
   for (const auto& id : c->order)
   {
     // Keep fetched originals for reply excerpts, but only draw detached history during a visit.
@@ -1956,9 +1959,10 @@ Harbor::BuildRows()
       m_Rows.push_back(std::move(stamp));
     }
     m_Rows.push_back({ L"", id, m.isOutgoing, false });
-    // Buttons fill with the Raised surface. Where that is the panel's own fill (your own messages, or a theme
-    // with one neutral colour), a background row keeps them from running into the panel.
-    if (!m.inlineKeyboard.empty() && (m.isOutgoing || m_Surfaces.raised == m_Surfaces.box))
+    // The newest buttons fill with the Raised surface, older ones with Box. Where that is the panel's own fill
+    // (an older message's, your own message's, or any in a theme with one neutral colour), a background row
+    // keeps the buttons from running into the panel.
+    if (!m.inlineKeyboard.empty() && (m.isOutgoing || m_Surfaces.raised == m_Surfaces.box || id != newestButtons))
       m_Rows.push_back({ L"", "", false, false });
     for (size_t r = 0; r < m.inlineKeyboard.size(); ++r)
     {
