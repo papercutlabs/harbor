@@ -50,13 +50,17 @@ def settings(t, field, value):
     assert f'{key} {values.index(value)}\n' in prefs,prefs
 
 def body(t,text):
+    # The text can already show inside another message's quote, so wait for its own body line.
     t.expect(text)
     main=25 if t.cols>=100 else 0
-    for y,line in enumerate(t.screen.display):
-        content=line[main:]
-        if content.strip()==text:
-            return main+next(x for x,c in enumerate(content) if not c.isspace()),y
-    raise AssertionError(f'No body for {text!r}:\n{t.text}')
+    deadline=time.monotonic()+3
+    while True:
+        for y,line in enumerate(t.screen.display):
+            content=line[main:]
+            if content.strip()==text:
+                return main+next(x for x,c in enumerate(content) if not c.isspace()),y
+        if time.monotonic()>=deadline:raise AssertionError(f'No body for {text!r}:\n{t.text}')
+        t.pump(.05)
 
 def quote(t,text,style='Plain'):
     main=25 if t.cols>=100 else 0
