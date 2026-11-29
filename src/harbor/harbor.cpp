@@ -498,11 +498,12 @@ Harbor::Init()
 void
 Harbor::QueryTheme()
 {
-  // Ask for the theme's sixteen colours, then its foreground and background. Terminals answer in
-  // order, so the background's answer completes the set; one that answers nothing keeps flat surfaces.
+  // Ask for the theme's sixteen colours and its grey ramp, then its foreground and background.
+  // Terminals answer in order, so the background's answer completes the set; one that answers
+  // nothing keeps flat surfaces.
   m_Reported.fill(-1);
   std::string query;
-  for (int i = 0; i < 16; ++i)
+  for (int i = 0; i < 256; i = i == 15 ? 232 : i + 1)
     query += "\033]4;" + std::to_string(i) + ";?\a";
   query += "\033]10;?\a\033]11;?\a";
   fputs(query.c_str(), stdout);
@@ -524,7 +525,7 @@ Harbor::ThemeReport(int code, int rgb)
 {
   if (code < 0 || code >= int(m_Reported.size())) return;
   m_Reported[code] = rgb;
-  if (code != 17) return;
+  if (code != ReportedBg) return;
   const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
   if (surfaces.box == m_Surfaces.box && surfaces.raised == m_Surfaces.raised) return;
   m_Surfaces = surfaces;

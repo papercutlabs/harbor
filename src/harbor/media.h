@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <future>
 #include <map>
@@ -65,8 +66,15 @@ private:
   int64_t m_LastPosition = 0;
   std::vector<std::pair<pid_t, Viewer>> m_Children;
   int64_t m_PlayStart = 0, m_PauseStart = 0, m_PauseTotal = 0;
-  std::map<std::pair<int, int>, short> m_Pairs;
-  short m_NextPair = 100;
+  struct Block
+  {
+    int y, x;
+    bool lower;
+    std::array<unsigned char, 3> ink;
+    bool hasBelow;
+    std::array<unsigned char, 3> below{};
+  };
+  std::vector<Block> m_Blocks;
   bool m_Graphics = false;
   uint32_t m_NextImageId = 0;
   std::set<uint32_t> m_Uploaded, m_VisibleGraphics;
