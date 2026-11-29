@@ -44,14 +44,6 @@ FFmpeg()
   const auto bundled = FileUtil::DirName(FileUtil::GetSelfPath()) + "/ffmpeg";
   return Regular(bundled) ? bundled : "ffmpeg";
 }
-int
-Color(int r, int g, int b)
-{
-  int ri = std::max(0, std::min(5, int(std::round(r / 255.0 * 5)))),
-      gi = std::max(0, std::min(5, int(std::round(g / 255.0 * 5)))),
-      bi = std::max(0, std::min(5, int(std::round(b / 255.0 * 5))));
-  return std::max(32, 16 + 36 * ri + 6 * gi + bi);
-}
 }
 HarborProcess
 HarborCapture(const std::vector<std::string>& args, size_t limit, int timeoutMs)
@@ -434,6 +426,11 @@ HarborMedia::DrawImage(const HarborImage& image, int y, int x, int cols, int row
     mvaddnstr(y, x, "Preview unavailable · open externally", cols);
     return;
   }
+  // A picture drawn without the graphics protocol is half-block cells in 24-bit colour, written
+  // after ncurses' frame, so its colours never depend on the terminal's palette. ncurses holds a
+  // placeholder in each such cell. A picture the graphics protocol places covers them instead.
+  const bool placed = m_Graphics && !image.png.empty();
+  attrset(COLOR_PAIR(HarborTheme::Base));
   for (int row = 0; row < std::min(rows, image.height / 2); row++)
     for (int col = 0; col < std::min(cols, image.width); col++)
     {
@@ -441,27 +438,14 @@ HarborMedia::DrawImage(const HarborImage& image, int y, int x, int cols, int row
       const auto& p = image.pixels;
       // The letterbox is transparent: a fully transparent cell keeps the surface drawn behind it,
       // and a cell half in it draws only its opaque half.
-      auto pixel = [&](size_t i) { return p[i + 3] ? Color(p[i], p[i + 1], p[i + 2]) : -1; };
-      int fg = pixel(top), bg = pixel(bot);
-      if (fg < 0 && bg < 0) continue;
-      const bool lower = fg < 0;
-      if (lower) std::swap(fg, bg);
-      short pair = 1;
-      if (COLORS >= 256)
-      {
-        auto key = std::make_pair(fg, bg);
-        auto it = m_Pairs.find(key);
-        if (it == m_Pairs.end() && m_NextPair < std::min(COLOR_PAIRS, 32767))
-        {
-          pair = m_NextPair++;
-          init_pair(pair, fg, bg);
-          m_Pairs[key] = pair;
-        }
-        else if (it != m_Pairs.end())
-          pair = it->second;
-      }
-      attrset(COLOR_PAIR(pair));
-      mvaddwstr(y + row, x + col, lower ? L"▄" : L"▀");
+      if (!p[top + 3] && !p[bot + 3]) continue;
+      mvaddwstr(y + row, x + col, L"▀");
+      if (placed) continue;
+      const bool lower = !p[top + 3];
+      const size_t ink = lower ? bot : top;
+      Block block{ y + row, x + col, lower, { p[ink], p[ink + 1], p[ink + 2] }, !lower && p[bot + 3] };
+      if (block.hasBelow) block.below = { p[bot], p[bot + 1], p[bot + 2] };
+      m_Blocks.push_back(block);
     }
 }
 bool
@@ -653,6 +637,7 @@ void
 HarborMedia::BeginFrame()
 {
   m_Placements.clear();
+  m_Blocks.clear();
   if (!m_Graphics)
     return;
   printf("\033[?2026h");
@@ -663,6 +648,25 @@ HarborMedia::BeginFrame()
 void
 HarborMedia::EndFrame()
 {
+  if (!m_Blocks.empty())
+  {
+    // Save and restore the cursor and ncurses' current attributes around the picture cells.
+    std::string cells = "\0337";
+    char sgr[96];
+    for (const auto& b : m_Blocks)
+    {
+      if (b.hasBelow)
+        snprintf(sgr, sizeof sgr, "\033[%d;%dH\033[0;38;2;%d;%d;%d;48;2;%d;%d;%dm", b.y + 1, b.x + 1,
+                 b.ink[0], b.ink[1], b.ink[2], b.below[0], b.below[1], b.below[2]);
+      else
+        snprintf(sgr, sizeof sgr, "\033[%d;%dH\033[0;38;2;%d;%d;%dm", b.y + 1, b.x + 1, b.ink[0], b.ink[1], b.ink[2]);
+      cells += sgr;
+      cells += b.lower ? "▄" : "▀";
+    }
+    cells += "\0338";
+    fwrite(cells.data(), 1, cells.size(), stdout);
+    fflush(stdout);
+  }
   if (!m_Graphics)
     return;
   printf("\0337");

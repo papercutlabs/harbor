@@ -1,10 +1,11 @@
 #pragma once
 // Harbor's colour roles. Every role names terminal palette entries only, never RGB: the
-// theme's sixteen ANSI colours (0-15) and its default foreground and background (Default).
+// theme's sixteen ANSI colours (0-15), its default foreground and background (Default), and
+// for the two surfaces a step of the theme's generated grey ramp (232-255).
 // Changing the terminal's theme therefore recolours Harbor with no Harbor setting.
 //
 // Two neutral surfaces, Box (a message, dialog or composer) and Raised (your own message), stand
-// for whichever ANSI index the theme makes a quiet fill behind its foreground.
+// for whichever palette index the theme makes a quiet fill behind its foreground.
 // ChooseSurfaces picks them from the palette the terminal reports; a terminal that reports
 // none draws them on the default background.
 //
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace HarborTheme
 {
@@ -141,9 +143,10 @@ Resolve(Role role, const Surfaces& surfaces, int colors = 256)
   return { ink(s.fg), ink(s.bg), s.attr };
 }
 
-// What the terminal reported: 0-15 the ANSI colours, 16 its foreground, 17 its background,
-// each 0xRRGGBB, or -1 when unreported.
-using Reported = std::array<int, 18>;
+// What the terminal reported: 0-255 its palette, 256 its foreground, 257 its background, each
+// 0xRRGGBB, or -1 when unreported.
+constexpr int ReportedFg = 256, ReportedBg = 257;
+using Reported = std::array<int, 258>;
 inline double
 Luminance(int rgb)
 {
@@ -159,21 +162,36 @@ Contrast(int a, int b)
   const double x = Luminance(a), y = Luminance(b);
   return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
 }
-// A surface is one of the theme's neutral ANSI colours that is visible against its background,
-// not heavier than a quiet fill, and keeps its foreground readable. Box is the quietest; Raised
-// is the next quietest that differs from Box, or Box when none does.
+// Ghostty with palette-generate builds the grey ramp (232-255) from the theme, running between its
+// background and foreground. A ramp identical to xterm's fixed greys was not generated from the theme.
+inline bool
+GeneratedRamp(const Reported& r)
+{
+  bool fixed = true;
+  for (int i = 0; i < 24; ++i)
+  {
+    if (r[232 + i] < 0) return false;
+    const int grey = 8 + 10 * i;
+    fixed = fixed && r[232 + i] == (grey << 16 | grey << 8 | grey);
+  }
+  return !fixed;
+}
+// A surface is one of the theme's neutral colours that shows against the background, is no heavier
+// than a quiet fill, and keeps the foreground readable. Box is the quietest; Raised is the next
+// heavier one that still differs from Box, or Box when there is none. The generated grey ramp is
+// tried first, so on it Raised is the step after Box; then ANSI 0, 8, 7 and 15; with neither,
+// both stay flat.
 inline Surfaces
-ChooseSurfaces(const Reported& r, int colors = 256)
+ChooseFrom(const Reported& r, const std::vector<short>& candidates, int colors)
 {
   Surfaces s;
-  const int fg = r[16], bg = r[17];
-  if (fg < 0 || bg < 0) return s;
+  const int fg = r[ReportedFg], bg = r[ReportedBg];
   double boxWeight = 0;
   for (int pass = 0; pass < 2; ++pass)
   {
     short best = Default;
     double bestWeight = 0;
-    for (short i : { Black, BrightBlack, White, BrightWhite })
+    for (short i : candidates)
     {
       if (i >= colors || r[i] < 0) continue;
       const double weight = Contrast(r[i], bg);
@@ -191,5 +209,19 @@ ChooseSurfaces(const Reported& r, int colors = 256)
       s.raised = best;
   }
   return s;
+}
+inline Surfaces
+ChooseSurfaces(const Reported& r, int colors = 256)
+{
+  if (r[ReportedFg] < 0 || r[ReportedBg] < 0) return {};
+  if (colors >= 256 && GeneratedRamp(r))
+  {
+    std::vector<short> ramp;
+    for (short i = 232; i <= 255; ++i)
+      ramp.push_back(i);
+    const auto s = ChooseFrom(r, ramp, colors);
+    if (s.box != Default) return s;
+  }
+  return ChooseFrom(r, { Black, BrightBlack, White, BrightWhite }, colors);
 }
 } // namespace HarborTheme

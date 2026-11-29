@@ -78,15 +78,15 @@ func translate(e uv.Event) (out C.HarborInputEvent) {
 	case uv.BlurEvent:
 		out.kind = 7
 	case uv.ForegroundColorEvent:
-		out = colour(16, e.Color)
+		out = colour(256, e.Color)
 	case uv.BackgroundColorEvent:
-		out = colour(17, e.Color)
+		out = colour(257, e.Color)
 	case uv.UnknownOscEvent:
 		// A palette report: OSC 4 ; index ; colour, ended by BEL or ST.
 		s := strings.TrimPrefix(string(e), "\x1b]")
 		s = strings.TrimRight(s, "\a\x1b\\")
 		if f := strings.SplitN(s, ";", 3); len(f) == 3 && f[0] == "4" {
-			if n, err := strconv.Atoi(f[1]); err == nil && n >= 0 && n < 16 {
+			if n, err := strconv.Atoi(f[1]); err == nil && n >= 0 && n < 256 {
 				out = colour(n, ansi.XParseColor(f[2]))
 			}
 		}
@@ -105,7 +105,7 @@ func translate(e uv.Event) (out C.HarborInputEvent) {
 	return
 }
 
-// A terminal colour report: code 0-15 is an ANSI colour, 16 the foreground, 17 the background;
+// A terminal colour report: code 0-255 is a palette colour, 256 the foreground, 257 the background;
 // x carries it as 0xRRGGBB. Reports are answers to Harbor's own queries, never user input.
 func colour(code int, c color.Color) (out C.HarborInputEvent) {
 	if c == nil {
