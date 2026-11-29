@@ -118,7 +118,8 @@ def jump(t,source,target,draft,state,style='Plain'):
         # rather than a toast left by the preceding visit.
         def selected():
             return any(line[main:].strip()==target and
-                       t.screen.buffer[y][main+next(x for x,c in enumerate(line[main:]) if not c.isspace())].bg!=previous_target_bg
+                       (lambda cell: cell.bg!=previous_target_bg or cell.reverse)(
+                           t.screen.buffer[y][main+next(x for x,c in enumerate(line[main:]) if not c.isspace())])
                        for y,line in enumerate(t.screen.display))
         wait(t,selected,'Original must be selected')
     body(t,target)

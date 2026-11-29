@@ -65,7 +65,9 @@ def check_options(cells, options, selected, compact=False, surfaces=True):
 
 
 def pyte_cells(screen):
-    return [[(screen.buffer[y][x].data, screen.buffer[y][x].fg, screen.buffer[y][x].bg, screen.buffer[y][x].bold)
+    # A cell's surface is its background and whether it is drawn inverse (Harbor's selected rows).
+    return [[(screen.buffer[y][x].data, screen.buffer[y][x].fg, (screen.buffer[y][x].bg, screen.buffer[y][x].reverse),
+              screen.buffer[y][x].bold)
              for x in range(screen.columns)] for y in range(screen.lines)]
 
 

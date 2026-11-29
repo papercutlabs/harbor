@@ -1,4 +1,5 @@
 #include "media.h"
+#include "theme.h"
 #include "clipboard.h"
 #include "fileutil.h"
 #include "strutil.h"
@@ -299,18 +300,19 @@ HarborMedia::RequestImage(const std::string& path, int cols, int rows, bool vide
                                "-frames:v",
                                "1",
                                "-vf",
-                               "scale=" + std::to_string(cols) + ":" + std::to_string(rows * 2) +
+                               // The letterbox is transparent, so it shows the theme's own surface.
+                               "format=rgba,scale=" + std::to_string(cols) + ":" + std::to_string(rows * 2) +
                                  ":force_original_aspect_ratio=decrease,pad=" + std::to_string(cols) + ":" +
-                                 std::to_string(rows * 2) + ":(ow-iw)/2:(oh-ih)/2:color=0x1d2b3c",
+                                 std::to_string(rows * 2) + ":(ow-iw)/2:(oh-ih)/2:color=black@0",
                                "-threads",
                                "1",
                                "-f",
                                "rawvideo",
                                "-pix_fmt",
-                               "rgb24",
+                               "rgba",
                                "pipe:1" });
                  auto result = HarborCapture(args);
-                 image.failed = result.status != 0 || result.output.size() != size_t(cols * rows * 2 * 3);
+                 image.failed = result.status != 0 || result.output.size() != size_t(cols * rows * 2 * 4);
                  if (!image.failed)
                  {
                    image.pixels.assign(result.output.begin(), result.output.end());
@@ -326,9 +328,9 @@ HarborMedia::RequestImage(const std::string& path, int cols, int rows, bool vide
                          "-frames:v",
                          "1",
                          "-vf",
-                         "scale=" + std::to_string(pngWidth) + ":" + std::to_string(pngHeight) +
+                         "format=rgba,scale=" + std::to_string(pngWidth) + ":" + std::to_string(pngHeight) +
                            ":force_original_aspect_ratio=decrease,pad=" + std::to_string(pngWidth) + ":" +
-                           std::to_string(pngHeight) + ":(ow-iw)/2:(oh-ih)/2:color=0x1d2b3c,setsar=1",
+                           std::to_string(pngHeight) + ":(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1",
                          "-threads",
                          "1",
                          "-f",
@@ -428,16 +430,22 @@ HarborMedia::DrawImage(const HarborImage& image, int y, int x, int cols, int row
     m_Placements.emplace_back(&image, y, x, cols, rows, sourceRow);
   if (image.failed || image.pixels.empty())
   {
-    attrset(COLOR_PAIR(2));
+    attrset(COLOR_PAIR(HarborTheme::Muted) | A_DIM);
     mvaddnstr(y, x, "Preview unavailable · open externally", cols);
     return;
   }
   for (int row = 0; row < std::min(rows, image.height / 2); row++)
     for (int col = 0; col < std::min(cols, image.width); col++)
     {
-      size_t top = ((row + sourceRow) * 2 * image.width + col) * 3, bot = top + image.width * 3;
+      size_t top = ((row + sourceRow) * 2 * image.width + col) * 4, bot = top + image.width * 4;
       const auto& p = image.pixels;
-      int fg = Color(p[top], p[top + 1], p[top + 2]), bg = Color(p[bot], p[bot + 1], p[bot + 2]);
+      // The letterbox is transparent: a fully transparent cell keeps the surface drawn behind it,
+      // and a cell half in it draws only its opaque half.
+      auto pixel = [&](size_t i) { return p[i + 3] ? Color(p[i], p[i + 1], p[i + 2]) : -1; };
+      int fg = pixel(top), bg = pixel(bot);
+      if (fg < 0 && bg < 0) continue;
+      const bool lower = fg < 0;
+      if (lower) std::swap(fg, bg);
       short pair = 1;
       if (COLORS >= 256)
       {
@@ -453,7 +461,7 @@ HarborMedia::DrawImage(const HarborImage& image, int y, int x, int cols, int row
           pair = it->second;
       }
       attrset(COLOR_PAIR(pair));
-      mvaddwstr(y + row, x + col, L"▀");
+      mvaddwstr(y + row, x + col, lower ? L"▄" : L"▀");
     }
 }
 bool

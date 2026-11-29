@@ -8,7 +8,12 @@ package main
 import "C"
 import (
 	"context"
+	"image/color"
+	"strconv"
+	"strings"
+
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/cancelreader"
 	"os"
 	"time"
@@ -70,6 +75,21 @@ func translate(e uv.Event) (out C.HarborInputEvent) {
 		}
 	case uv.FocusEvent:
 		out.kind = 5
+	case uv.BlurEvent:
+		out.kind = 7
+	case uv.ForegroundColorEvent:
+		out = colour(16, e.Color)
+	case uv.BackgroundColorEvent:
+		out = colour(17, e.Color)
+	case uv.UnknownOscEvent:
+		// A palette report: OSC 4 ; index ; colour, ended by BEL or ST.
+		s := strings.TrimPrefix(string(e), "\x1b]")
+		s = strings.TrimRight(s, "\a\x1b\\")
+		if f := strings.SplitN(s, ";", 3); len(f) == 3 && f[0] == "4" {
+			if n, err := strconv.Atoi(f[1]); err == nil && n >= 0 && n < 16 {
+				out = colour(n, ansi.XParseColor(f[2]))
+			}
+		}
 	case uv.PasteEvent:
 		out.kind = 3
 		out.text = C.CString(e.Content)
@@ -82,6 +102,19 @@ func translate(e uv.Event) (out C.HarborInputEvent) {
 	case uv.MouseWheelEvent:
 		out = mouse(uv.Mouse(e), 1)
 	}
+	return
+}
+
+// A terminal colour report: code 0-15 is an ANSI colour, 16 the foreground, 17 the background;
+// x carries it as 0xRRGGBB. Reports are answers to Harbor's own queries, never user input.
+func colour(code int, c color.Color) (out C.HarborInputEvent) {
+	if c == nil {
+		return
+	}
+	r, g, b, _ := c.RGBA()
+	out.kind = 6
+	out.code = C.int(code)
+	out.x = C.int(r>>8<<16 | g>>8<<8 | b>>8)
 	return
 }
 func mouse(m uv.Mouse, action int) (out C.HarborInputEvent) {
