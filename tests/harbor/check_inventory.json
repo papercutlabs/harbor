@@ -36,7 +36,8 @@
     "tests/harbor/telegram_link_smoke.py",
     "tests/harbor/telegram_link_click_smoke.py",
     "tests/harbor/picker_mode_smoke.py",
-    "tests/harbor/draft_attachments_smoke.py"
+    "tests/harbor/draft_attachments_smoke.py",
+    "tests/harbor/duet_draft_order_smoke.py"
   ],
   "lanes": {
     "typing": [
@@ -216,6 +217,9 @@
     ],
     "draft_attachments": [
       "tests/harbor/draft_attachments_smoke.py"
+    ],
+    "duet_draft_order": [
+      "tests/harbor/duet_draft_order_smoke.py"
     ]
   }
 }
