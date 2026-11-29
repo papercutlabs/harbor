@@ -1,6 +1,7 @@
 #include "traceprotocol.h"
 #include "harbor.h"
 #include "wire.h"
+#include "buttons.h"
 #include "input.h"
 #include <sys/ioctl.h>
 #include "apputil.h"
@@ -528,6 +529,7 @@ Harbor::ThemeReport(int code, int rgb)
   const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
   if (surfaces.box == m_Surfaces.box && surfaces.raised == m_Surfaces.raised) return;
   m_Surfaces = surfaces;
+  m_Dirty.rows = true; // inline buttons are spaced by whether their fill differs from the panel's
   ApplyTheme();
   clearok(stdscr, TRUE);
   m_Dirty.value = true;
@@ -1426,6 +1428,14 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         break;
       }
       auto& c = Ensure(p, n->chatId);
+      // The message cache keeps no inline buttons: a cached copy keeps the buttons already shown.
+      if (n->cached)
+        for (auto& message : n->chatMessages)
+        {
+          auto prior = c.messages.find(message.id);
+          if (prior != c.messages.end() && message.inlineKeyboard.empty())
+            message.inlineKeyboard = prior->second.inlineKeyboard;
+        }
       const auto oldest = Contiguous(c.order, c.detached);
       int previousRows = 0;
       const bool older = n->sequence && !n->fromMsgId.empty();
@@ -1600,6 +1610,24 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         it->second.reactions = n->reactions;
       break;
     }
+    case MessageKeyboardNotifyType:
+    {
+      // Inline buttons follow their messages on the session wire; a message absent here has none.
+      auto n = std::static_pointer_cast<MessageKeyboardNotify>(e);
+      auto chat = m_Chats.find(Key(p, n->chatId));
+      if (chat == m_Chats.end())
+        break;
+      for (const auto& keyboard : n->keyboards)
+      {
+        auto it = chat->second.messages.find(keyboard.first);
+        if (it != chat->second.messages.end())
+          it->second.inlineKeyboard = keyboard.second;
+      }
+      break;
+    }
+    case CallbackQueryAnswerNotifyType:
+      ButtonAnswer(std::static_pointer_cast<CallbackQueryAnswerNotify>(e));
+      break;
     case NewMessageStatusNotifyType:
     {
       auto n = std::static_pointer_cast<NewMessageStatusNotify>(e);
@@ -1928,6 +1956,16 @@ Harbor::BuildRows()
       m_Rows.push_back(std::move(stamp));
     }
     m_Rows.push_back({ L"", id, m.isOutgoing, false });
+    // Buttons fill with the Raised surface. Where that is the panel's own fill (your own messages, or a theme
+    // with one neutral colour), a background row keeps them from running into the panel.
+    if (!m.inlineKeyboard.empty() && (m.isOutgoing || m_Surfaces.raised == m_Surfaces.box))
+      m_Rows.push_back({ L"", "", false, false });
+    for (size_t r = 0; r < m.inlineKeyboard.size(); ++r)
+    {
+      Row buttons{ L"", id, m.isOutgoing, false };
+      buttons.keyboardRow = int(r);
+      m_Rows.push_back(std::move(buttons));
+    }
     m_Rows.push_back({ L"", "", false, false });
   }
 }
@@ -2112,6 +2150,10 @@ Harbor::Draw()
     std::vector<Picture> pictures;
     std::map<std::string, int> imageStarts;
     const int historyY = m_Top + std::max(0, visible - int(m_Rows.size()));
+    std::string newestButtons; // older messages' buttons are drawn quieter
+    for (auto it = c->order.rbegin(); newestButtons.empty() && it != c->order.rend(); ++it)
+      if (!c->messages[*it].inlineKeyboard.empty())
+        newestButtons = *it;
     for (int i = c->scroll, y = historyY; i < int(m_Rows.size()) && y < m_Bottom; i++, y++)
     {
       const auto& row = m_Rows[i];
@@ -2142,6 +2184,41 @@ Harbor::Draw()
       if (row.id.empty())
       {
         Text(y, m_MainX + 2, m_MainW - 4, row.text, Muted);
+        continue;
+      }
+      if (row.keyboardRow >= 0)
+      {
+        // Telegram's inline buttons: one filled block each, sharing the panel's width as Telegram shares a row.
+        const auto& keyboard = c->messages[row.id].inlineKeyboard;
+        if (size_t(row.keyboardRow) >= keyboard.size() || keyboard[row.keyboardRow].empty())
+          continue;
+        const auto& buttons = keyboard[row.keyboardRow];
+        const auto spans = HarborButtons::Row(int(buttons.size()), x, w);
+        for (int b = 0; b < int(spans.size()); ++b)
+        {
+          const int bx = spans[b].x, bw = spans[b].w;
+          const auto at = [&](const std::string& key, const std::string& msgId, size_t r, size_t col)
+          { return key == m_Current && msgId == row.id && r == size_t(row.keyboardRow) && col == size_t(b); };
+          const bool focus = m_ButtonFocus.on && at(m_ButtonFocus.key, m_ButtonFocus.msgId, m_ButtonFocus.row, m_ButtonFocus.column);
+          const bool pressed = at(m_Press.key, m_Press.msgId, m_Press.row, m_Press.column);
+          const bool older = row.id != newestButtons;
+          const int pair = pressed ? ButtonPressed : focus ? ButtonFocused : older ? ButtonOlder : Button;
+          const int edge = pressed ? ButtonPressedEnd : focus ? ButtonFocusedEnd : older ? ButtonOlderEnd : ButtonEnd;
+          // Rounded ends are Powerline's half-circle glyphs, which Ghostty draws itself whatever the font. A theme
+          // that reported no surface colour draws its buttons flat on the background, so they keep square ends.
+          const bool rounded = HarborButtons::Rounded(m_ButtonEnds, bw) &&
+                               Resolve(Role(edge), m_Picker.enabled ? Surfaces{} : m_Surfaces, COLORS).fg >= 0;
+          Fill(y, bx, bw, pair);
+          if (rounded)
+          {
+            Text(y, bx, 1, L"\uE0B6", edge);
+            Text(y, bx + bw - 1, 1, L"\uE0B4", edge);
+          }
+          const auto label = Ellipsis(W(buttons[b].text) + (pressed ? L" …" : L""), std::max(1, bw - 2));
+          const int lw = Width(label);
+          Text(y, bx + std::max(1, (bw - lw) / 2), std::max(1, std::min(lw, bw - 2)), label, pair, !older || focus);
+          m_Hits.push_back({ y, bx, bw, "button", row.id, row.keyboardRow * 256 + b });
+        }
         continue;
       }
       Fill(y, x, w, color);
@@ -2342,7 +2419,9 @@ Harbor::Draw()
     Text(m_Top + 1, m_MainX + 2, m_MainW - 4,
          m_InitialRouteStatus.empty() ? L"Waiting for your conversations…" : W(m_InitialRouteStatus), Muted);
   }
-  if (m_Browse)
+  if (m_ButtonFocus.on)
+    Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"BUTTONS · ← → move · Enter presses · Esc", Muted);
+  else if (m_Browse)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MESSAGES · ↑↓ · Enter", Muted);
   {
     const bool typing = c && !c->draft.empty();
@@ -2372,7 +2451,22 @@ Harbor::Draw()
       m_Hits.push_back({ y, x, std::min(Width(hint), m_W - x - 1), "commands", "" });
     }
   }
-  Text(m_H - 1, m_MainX + 2, m_MainW - 4, W(m_Status), m_Status.empty() ? Muted : Good);
+  {
+    // A status longer than its line (a bot's answer runs to 200 characters) wraps onto the hint row above it
+    // when no hint is there, and ends in "…" past those two lines or when a hint holds that row.
+    const int w = std::max(1, m_MainW - 4);
+    const auto status = W(m_Status);
+    const bool hintRow = m_ButtonFocus.on || m_Browse || m_CommandHint == 5 ||
+                         (c && !c->follow && c->scroll + std::max(1, m_Bottom - m_Top) < int(m_Rows.size()) - 2);
+    const auto layout = Width(status) > w && !hintRow ? Layout(status, w) : TextLayout{};
+    if (layout.lines.size() >= 2 && !layout.sources[1].empty())
+    {
+      Text(m_H - 2, m_MainX + 2, w, layout.lines[0], Good);
+      Text(m_H - 1, m_MainX + 2, w, Ellipsis(status.substr(layout.sources[1].front()), w), Good);
+    }
+    else
+      Text(m_H - 1, m_MainX + 2, w, Ellipsis(status, w), m_Status.empty() ? Muted : Good);
+  }
   if (!m_UpdateTarget.empty())
   {
     Text(m_H - 1, m_MainX + 2, m_MainW - 4, W("↑ Harbor " + m_UpdateVersion + " ready · Ctrl+/ → Update"), Accent);
@@ -3000,6 +3094,8 @@ Harbor::LoadAppearance()
     if (key == "messages" && value >= 0 && value < 2) m_MessageAppearance = value;
     if (key == "timestamp" && value >= 0 && value < 2) m_TimestampPosition = value;
     if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
+    if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
+    if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
   }
 }
 bool
@@ -3009,7 +3105,8 @@ Harbor::SaveAppearance()
   const auto temporary = path + "." + std::to_string(getpid());
   std::ofstream out(temporary, std::ios::trunc);
   out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
-      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint << "\n";
+      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
+      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\n";
   out.close();
   if (!out || rename(temporary.c_str(), path.c_str()) != 0)
   { unlink(temporary.c_str()); Notify("Could not save appearance settings"); return false; }
@@ -3031,6 +3128,8 @@ Harbor::Settings()
     { "Messages", m_MessageAppearance ? "Plain" : "Panels", [this] { AppearanceChoices("messages"); } },
     { "Timestamps", m_TimestampPosition ? "Bottom right" : "Top right", [this] { AppearanceChoices("timestamp"); } },
     { "Commands hint", hints[m_CommandHint], [this] { AppearanceChoices("commands"); } },
+    { "Button key", ButtonKeys()[m_ButtonKey], [this] { AppearanceChoices("buttons"); } },
+    { "Button ends", m_ButtonEnds ? "Square" : "Rounded", [this] { AppearanceChoices("button_ends"); } },
     { "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } }
   };
   m_Dirty = true;
@@ -3045,6 +3144,8 @@ Harbor::AppearanceChoices(const std::string& field)
   if (field == "quote_length") { labels = { "Single line", "Full quote" }; selected = m_QuoteLength; }
   if (field == "messages") { labels = { "Panels", "Plain" }; selected = m_MessageAppearance; }
   if (field == "timestamp") { labels = { "Top right", "Bottom right" }; selected = m_TimestampPosition; }
+  if (field == "buttons") { labels = ButtonKeys(); selected = m_ButtonKey; }
+  if (field == "button_ends") { labels = { "Rounded", "Square" }; selected = m_ButtonEnds; }
   if (field == "commands")
   {
     labels = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left", "Empty prompt",
@@ -3058,6 +3159,8 @@ Harbor::AppearanceChoices(const std::string& field)
       if (field == "messages") m_MessageAppearance = i;
       if (field == "timestamp") m_TimestampPosition = i;
       if (field == "commands") m_CommandHint = i;
+      if (field == "buttons") m_ButtonKey = i;
+      if (field == "button_ends") m_ButtonEnds = i;
       SaveAppearance(); CloseMenu();
     } });
   m_Dirty = true;
@@ -4467,6 +4570,164 @@ Harbor::DrawDraftThumbnails(Conversation& c, int top, int rows)
     m_Hits.push_back({ label, next - 1, 2, "draft-image-scroll", m_Current, 1 });
   }
 }
+// What pressing a button of this kind does in Harbor, for its menu hint and its refusal.
+std::string
+Harbor::ButtonAction(const InlineButton& button)
+{
+  switch (button.kind)
+  {
+    case InlineButtonCallback: return "Tells the bot";
+    case InlineButtonUrl: return button.data;
+    case InlineButtonLoginUrl: return "Opens " + button.data + " without Telegram sign-in";
+    case InlineButtonCopyText: return "Copies its text";
+    case InlineButtonWebApp: return "Web apps open only in Telegram's own apps";
+    case InlineButtonCallbackWithPassword: return "Needs your Telegram password · press it in Telegram";
+    case InlineButtonCallbackGame: return "Games open only in Telegram's own apps";
+    case InlineButtonSwitchInline: return "Inline queries work only in Telegram's own apps";
+    case InlineButtonBuy: return "Payments open only in Telegram's own apps";
+    case InlineButtonUser: return "Opens a profile · not available in Harbor";
+    case InlineButtonDisabled: return "The bot has disabled this button";
+    default: return "This kind of button is not available in Harbor";
+  }
+}
+// Presses one inline button of a message, as Telegram does for its kind.
+// What reaches a message's buttons from the keyboard. Option chords are not offered: they reach Harbor only
+// where the terminal sends Option as Alt, which Duet's Ghostty does only on U.S. keyboard layouts.
+static std::vector<size_t>
+Sizes(const InlineKeyboard& keyboard)
+{
+  std::vector<size_t> rows;
+  for (const auto& row : keyboard)
+    rows.push_back(row.size());
+  return rows;
+}
+std::vector<std::string>
+Harbor::ButtonKeys()
+{
+  return { "Tab", "Ctrl+N", "Off" };
+}
+// The button key puts the keyboard on the newest buttons in the chat (the selected message's, while browsing),
+// on its last button. Arrows and Tab move, Enter presses, Esc or any other key gives the keys back to the draft.
+bool
+Harbor::ButtonKey(wint_t k)
+{
+  auto* c = Current();
+  const bool trigger = m_KeyIsSpecial == false && ((m_ButtonKey == 0 && k == 9) || (m_ButtonKey == 1 && k == 14));
+  if (!c || !m_Menu.empty() || k == KEY_MOUSE || k == KEY_RESIZE)
+  {
+    if (!c || !m_Menu.empty())
+      m_ButtonFocus.on = false;
+    return false;
+  }
+  auto& f = m_ButtonFocus;
+  if (!f.on)
+  {
+    if (!trigger)
+      return false;
+    std::string id;
+    if (m_Browse && c->messages.count(c->selected) && !c->messages[c->selected].inlineKeyboard.empty())
+      id = c->selected;
+    for (auto it = c->order.rbegin(); id.empty() && it != c->order.rend(); ++it)
+      if (!c->detached.count(*it) && !c->messages[*it].inlineKeyboard.empty())
+        id = *it;
+    if (id.empty())
+    {
+      Notify("No buttons in this chat");
+      return true;
+    }
+    const auto last = HarborButtons::Last(Sizes(c->messages[id].inlineKeyboard));
+    f = { true, m_Current, id, last.row, last.column };
+    m_Browse = false;
+    return true;
+  }
+  auto message = c->messages.find(f.msgId);
+  if (f.key != m_Current || message == c->messages.end() || f.row >= message->second.inlineKeyboard.size() ||
+      message->second.inlineKeyboard[f.row].empty())
+  {
+    f.on = false; // the bot removed the buttons, or the chat changed
+    return false;
+  }
+  const auto move = k == KEY_LEFT || k == KEY_BTAB ? HarborButtons::Previous
+                    : k == KEY_RIGHT || trigger        ? HarborButtons::Next
+                    : k == KEY_UP                      ? HarborButtons::Up
+                                                       : HarborButtons::Down;
+  if (k == KEY_LEFT || k == KEY_BTAB || k == KEY_RIGHT || trigger || k == KEY_UP || k == KEY_DOWN)
+  {
+    const auto to = HarborButtons::Step(Sizes(message->second.inlineKeyboard), { f.row, f.column }, move);
+    f.row = to.row;
+    f.column = to.column;
+    return true;
+  }
+  if (k == 13 || k == KEY_ENTER || k == 10)
+  {
+    f.on = false;
+    PressButton(f.key, f.msgId, f.row, f.column);
+    return true;
+  }
+  f.on = false;
+  return k == 27; // Esc only leaves the buttons; anything else also does what it does in the draft
+}
+void
+Harbor::PressButton(const std::string& key, const std::string& id, size_t row, size_t column)
+{
+  auto chat = m_Chats.find(key);
+  if (chat == m_Chats.end())
+    return;
+  auto message = chat->second.messages.find(id);
+  if (message == chat->second.messages.end() || row >= message->second.inlineKeyboard.size() ||
+      column >= message->second.inlineKeyboard[row].size())
+  {
+    Notify("That button is gone · nothing was sent");
+    return;
+  }
+  const auto button = message->second.inlineKeyboard[row][column];
+  HarborTrace::Event("ui.button.press", {{"kind", std::to_string(button.kind)}});
+  switch (button.kind)
+  {
+    case InlineButtonCallback:
+    {
+      auto request = std::make_shared<SendCallbackQueryRequest>();
+      request->chatId = chat->second.id;
+      request->msgId = id;
+      request->data = button.data;
+      m_Press = { key, id, button.text, row, column };
+      Request(chat->second.profile, request);
+      Notify("Pressed " + button.text + " · waiting for the bot");
+      break;
+    }
+    case InlineButtonUrl:
+    case InlineButtonLoginUrl:
+      OpenLink(button.data);
+      break;
+    case InlineButtonCopyText:
+      Notify(m_Media->CopyText(button.data) ? "Copied" : "Could not copy");
+      break;
+    default:
+      Notify(ButtonAction(button));
+      break;
+  }
+  m_Dirty = true;
+}
+// The bot's answer to a press: its text shown briefly, its link opened as Telegram opens it.
+void
+Harbor::ButtonAnswer(std::shared_ptr<CallbackQueryAnswerNotify> n)
+{
+  const bool current = m_Press.key == Key(n->profileId, n->chatId) && m_Press.msgId == n->msgId;
+  const std::string label = current ? m_Press.label : "the button";
+  if (current)
+    m_Press = {};
+  if (!n->success)
+  {
+    Notify("The bot did not answer " + label + (n->error.empty() ? "" : " · " + n->error));
+    return;
+  }
+  if (!n->text.empty())
+    Notify(n->text);
+  else if (current)
+    Notify("Pressed " + label);
+  if (!n->url.empty())
+    OpenLink(n->url);
+}
 void
 Harbor::OpenLink(const std::string& url)
 {
@@ -4489,6 +4750,13 @@ Harbor::MessageClick(int x, int y)
   auto* c = Current();
   if (!c)
     return;
+  for (const auto& hit : m_Hits)
+    if (hit.type == "button" && hit.y == y && x >= hit.x && x < hit.x + hit.w)
+    {
+      m_ButtonFocus.on = false;
+      PressButton(m_Current, hit.value, size_t(hit.code / 256), size_t(hit.code % 256));
+      return;
+    }
   for (const auto& hit : m_Hits)
     if (hit.type == "reply-quote" && hit.y == y && x >= hit.x && x < hit.x + hit.w)
     {
@@ -4933,6 +5201,8 @@ Harbor::KeyPress(wint_t k)
     if (k == 27)
       return;
   }
+  if (ButtonKey(k))
+    return;
   if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
   {
     CompletePicker("assign", k - '0'); return;
@@ -5749,7 +6019,8 @@ Harbor::Mouse(const MEVENT& e, bool wheelDown, int wheelTicks)
       c->selected.clear();
       MessageClick(e.x, e.y);
     }
-    else if ((hit.type == "message" || hit.type == "attachment" || hit.type == "code-copy" || hit.type == "picture") && c)
+    else if ((hit.type == "message" || hit.type == "attachment" || hit.type == "code-copy" || hit.type == "picture" ||
+              hit.type == "button") && c)
     {
       MessageClick(e.x, e.y);
       m_Browse = false;

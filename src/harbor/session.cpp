@@ -261,6 +261,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // message keeps the 0.1.38 (a40c75cf) contract. An older backend has no resolver, so those
   // commands time out and exit nonzero, which Duet reports as a link failure. Duet's 0.1.35
   // (98a05e7d) backend already has it.
+  // 0.1.40 appends the SendCallbackQuery request and the CallbackQueryAnswer and MessageKeyboard
+  // notify types for Telegram inline buttons; every other message keeps the 0.1.39 contract. An
+  // older backend never sends a keyboard, so its windows show no buttons and never press one.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -286,7 +289,10 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
                                   p_Backend == "0.1.37")) ||
          (p_Client == "0.1.39" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
-                                  p_Backend == "0.1.37" || p_Backend == "0.1.38"));
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38")) ||
+         (p_Client == "0.1.40" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -944,6 +950,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case ReceiveTypingNotifyType: case NewMessageStatusNotifyType: case NewMessageFileNotifyType:
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
+      case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)
@@ -973,6 +980,20 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
         Enqueue(peer, frame);
   }
   Wake();
+  // A message's inline buttons follow it in their own event, to the same windows, so a window
+  // older than this field never meets them inside a message.
+  if (n->GetMessageType() == NewMessagesNotifyType)
+  {
+    auto messages = std::static_pointer_cast<NewMessagesNotify>(n);
+    auto keyboards = std::make_shared<MessageKeyboardNotify>(n->profileId);
+    keyboards->requestId = n->requestId;
+    keyboards->chatId = messages->chatId;
+    for (const auto& message : messages->chatMessages)
+      if (!message.inlineKeyboard.empty())
+        keyboards->keyboards.push_back({ message.id, message.inlineKeyboard });
+    if (!keyboards->keyboards.empty())
+      Handle(keyboards);
+  }
 }
 
 void

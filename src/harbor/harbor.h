@@ -123,6 +123,7 @@ private:
     std::vector<size_t> sources = {};
     bool attachment = false;
     int copyCode = -1;
+    int keyboardRow = -1; // one row of the message's inline buttons
   };
   struct Option
   {
@@ -295,6 +296,8 @@ private:
   void LoadAppearance();
   bool SaveAppearance();
   int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0;
+  int m_ButtonKey = 0; // the key that reaches a message's buttons: 0 Tab, 1 Ctrl+N, 2 none
+  int m_ButtonEnds = 0; // 0 rounded, 1 square
   // Optional Desk entries named by HARBOR_DESK_COMMANDS, each run as an argv child on this same terminal.
   std::vector<Option> DeskOptions(bool help = false);
   HarborDeskHost m_DeskHost;
@@ -313,6 +316,24 @@ private:
   void SendAttachments(const std::vector<std::string>&);
   void MessageClick(int x, int y);
   void OpenLink(const std::string&);
+  static std::string ButtonAction(const InlineButton&);
+  void PressButton(const std::string& key, const std::string& id, size_t row, size_t column);
+  void ButtonAnswer(std::shared_ptr<CallbackQueryAnswerNotify>);
+  // The callback button waiting for its bot's answer; drawn as pressed until then.
+  struct Press
+  {
+    std::string key, msgId, label;
+    size_t row = 0, column = 0;
+  } m_Press;
+  // The keyboard's place on a message's buttons; off while the draft has the keys.
+  struct ButtonFocus
+  {
+    bool on = false;
+    std::string key, msgId;
+    size_t row = 0, column = 0;
+  } m_ButtonFocus;
+  bool ButtonKey(wint_t k);
+  static std::vector<std::string> ButtonKeys();
   void SaveAttachment(const std::string&, const std::string&, const std::string&, bool openPicture = false);
   void OpenAttachment(const std::string&, const std::string&, const std::string&, bool preview = false);
   void OpenPicture(const std::string&, bool quickLook = false);

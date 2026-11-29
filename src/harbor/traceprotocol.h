@@ -29,6 +29,7 @@ inline const char* Operation(MessageType type)
     HARBOR_TRACE_REQUEST(FindMessage, "message.find")
     HARBOR_TRACE_REQUEST(SearchMessages, "messages.search")
     HARBOR_TRACE_REQUEST(GetGroupMembers, "members.load")
+    HARBOR_TRACE_REQUEST(SendCallbackQuery, "button.press")
 #undef HARBOR_TRACE_REQUEST
     // Typing, status polls, background deferrals and unread-reaction refreshes are not actions.
     default: return nullptr;
@@ -62,6 +63,8 @@ inline void Result(const char* stage, const std::shared_ptr<ServiceMessage>& n, 
     HARBOR_TRACE_RESULT(AvailableReactions)
     HARBOR_TRACE_RESULT(UpdatePin)
     HARBOR_TRACE_RESULT(UpdateArchived)
+    HARBOR_TRACE_RESULT(CallbackQueryAnswer)
+    case MessageKeyboardNotifyType: return; // follows its NewMessages result
 #undef HARBOR_TRACE_RESULT
     case SendTypingNotifyType: case SetStatusNotifyType: return;
     default: break; // delivery is known; success may not be represented by this native event
