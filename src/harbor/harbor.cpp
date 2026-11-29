@@ -499,13 +499,15 @@ Harbor::Init()
 void
 Harbor::QueryTheme()
 {
-  // Ask for the theme's sixteen colours and its grey ramp, then its foreground and background.
+  // Ask for the theme's sixteen colours, the accent fill's candidates and its grey ramp, then its
+  // foreground and background.
   // Terminals answer in order, so the background's answer completes the set; one that answers
   // nothing keeps flat surfaces.
   m_Reported.fill(-1);
   std::string query;
-  for (int i = 0; i < 256; i = i == 15 ? 232 : i + 1)
-    query += "\033]4;" + std::to_string(i) + ";?\a";
+  for (int i = 0; i < 256; ++i)
+    if (i < 16 || i >= 232 || std::find(AccentSteps.begin(), AccentSteps.end(), i) != AccentSteps.end())
+      query += "\033]4;" + std::to_string(i) + ";?\a";
   query += "\033]10;?\a\033]11;?\a";
   fputs(query.c_str(), stdout);
   fflush(stdout);
@@ -528,7 +530,7 @@ Harbor::ThemeReport(int code, int rgb)
   m_Reported[code] = rgb;
   if (code != ReportedBg) return;
   const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
-  if (surfaces.box == m_Surfaces.box && surfaces.raised == m_Surfaces.raised) return;
+  if (surfaces == m_Surfaces) return;
   m_Surfaces = surfaces;
   m_Dirty.rows = true; // inline buttons are spaced by whether their fill differs from the panel's
   ApplyTheme();
@@ -2227,6 +2229,9 @@ Harbor::Draw()
         continue;
       }
       Fill(y, x, w, color);
+      // The selected card carries an accent bar down its left edge, which shows with no surface colours too.
+      // It is a blank cell in the accent colour, so the screen's text stays the message's own.
+      if (selected) Text(y, x, 1, L" ", SelectionMark);
       Text(y,
            x + 2,
            w - 4,
@@ -2248,7 +2253,7 @@ Harbor::Draw()
           int pair = color;
           int attr = 0;
           if (style & Quote)
-            pair = selected ? Selected : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata;
+            pair = selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata;
           if (style & Emphasis)
           {
             pair = selected ? EmphasisSelected : m_MessageAppearance == 1 ? LinkPlain : row.sent ? LinkOut : LinkIn;
@@ -2264,7 +2269,7 @@ Harbor::Draw()
           if (style & Underline)
             attr |= A_UNDERLINE;
           if (style & Spoiler)
-            pair = selected ? Selected : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata;
+            pair = selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata;
 #ifdef A_ITALIC
           if (style & Italic)
             attr |= A_ITALIC;
@@ -2287,7 +2292,7 @@ Harbor::Draw()
           {
             if (style & Strike)
             {
-              const int struck = selected ? Selected : row.sent ? MetadataOut : Metadata;
+              const int struck = selected ? SelectedMetadata : row.sent ? MetadataOut : Metadata;
               attrset(COLOR_PAIR(struck) | RoleAttr(struck) | attr | A_DIM);
             }
             mvaddnwstr(y, x + 2 + col, &row.text[j], 1);
@@ -2297,7 +2302,7 @@ Harbor::Draw()
       }
       if (row.timestamp)
         Text(y, x + w - 2 - std::min(w - 4, Width(row.text)), std::min(w - 4, Width(row.text)),
-             row.text, selected ? Selected : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
+             row.text, selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
       if (row.header)
       {
         const auto& message = c->messages[row.id];
@@ -2309,9 +2314,9 @@ Harbor::Draw()
              x + 2,
              std::max(1, w - tw - 5),
              name,
-             selected ? Selected : m_MessageAppearance == 1 ? Accent : row.sent ? SenderOut : Sender,
+             selected ? (row.sent ? SelectedSenderOut : SelectedSender) : m_MessageAppearance == 1 ? Accent : row.sent ? SenderOut : Sender,
              true);
-        if (tw) Text(y, x + w - tw - 2, tw, time, selected ? Selected : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
+        if (tw) Text(y, x + w - tw - 2, tw, time, selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
       }
       if (!row.sources.empty())
       {
@@ -2328,7 +2333,7 @@ Harbor::Draw()
           m_CopyCells.push_back(cell);
           if (CellSelected(cell))
           {
-            attrset(COLOR_PAIR(Selected) | RoleAttr(Selected) | A_BOLD);
+            attrset(COLOR_PAIR(TextSelected) | RoleAttr(TextSelected) | A_BOLD);
             mvaddnwstr(y, cell.x, row.text.c_str() + j, end - j);
           }
           col += width;
@@ -5016,10 +5021,32 @@ Harbor::ClipboardPaste()
 void
 Harbor::DrawMenu()
 {
-  // Flatten the conversation into a quiet backdrop before painting the dialog.
-  // Keep the text in place so closing the dialog does not change reading position.
+  // Quiet the conversation behind the dialog: every cell keeps its colours, so cards and buttons
+  // keep their fills, and only its text dims. A glyph that draws part of a fill stays as it is.
+  // Text stays in place so closing the dialog does not change reading position.
   for (int row = m_DeskStrip.Enabled() ? 4 : 0; row < m_H; ++row)
-    mvchgat(row, 0, m_W, RoleAttr(Backdrop), Backdrop, nullptr);
+    for (int col = 0; col < m_W;)
+    {
+      cchar_t cell;
+      wchar_t text[CCHARW_MAX + 1];
+      attr_t attrs = 0;
+      short pair = 0;
+      mvin_wch(row, col, &cell);
+      getcchar(&cell, text, &attrs, &pair, nullptr);
+      int end = col + 1;
+      for (; end < m_W; ++end)
+      {
+        cchar_t next;
+        attr_t nextAttrs = 0;
+        short nextPair = 0;
+        mvin_wch(row, end, &next);
+        getcchar(&next, text, &nextAttrs, &nextPair, nullptr);
+        if (nextAttrs != attrs || nextPair != pair) break;
+      }
+      if (!(pair > 0 && pair < RoleCount && Specs[pair].attr & Shape))
+        mvchgat(row, col, end - col, attrs | A_DIM, pair, nullptr);
+      col = end;
+    }
   bool picker = m_Menu == "chats" || m_Menu == "forward";
   bool compact = m_Menu == "actions" || m_Menu == "message-tools" || m_Menu == "update" ||
                  m_Menu == "reactions" || picker;
@@ -5141,13 +5168,13 @@ Harbor::DrawMenu()
     // to the terminal default.
     auto label = W(m_Options[i].label);
     const bool selected = i == m_Option;
-    const int color = selected ? Selected : Dialog;
+    const int color = selected ? DialogSelected : Dialog;
     const int quiet = selected ? SelectedMuted : DialogMuted;
     for (int line = row; line < row + stride; ++line)
     {
       Text(line, x + 1, width - 2, L"", color);
       if (selected && !picker && line == row)
-        Text(line, x + 1, 1, L"›", LinkSelected, true);
+        Text(line, x + 1, 1, L"›", DialogSelectedMark, true);
     }
     if (picker)
     {
