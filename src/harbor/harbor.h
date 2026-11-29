@@ -1,5 +1,6 @@
 #pragma once
 #include "format.h"
+#include "picker.h"
 #include "typing.h"
 #include "deskhost.h"
 #include "deskstrip.h"
@@ -35,9 +36,16 @@ public:
   // Shared-session window: per-view state slot (0 keeps the existing harbor-state file) and the
   // hook that hands the terminal to the session backend once an auth prompt has suspended ncurses.
   void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation);
-  void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation);
+  void SetPicker(const HarborPickerOptions&);
+  std::string PickerResult() const;
+  void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation, const std::string& p_Message = {});
 
 private:
+  HarborPickerOptions m_Picker;
+  std::string m_PickerConversation, m_PickerResult;
+  bool m_PickerLoaded = false;
+  void PickerDestinations();
+  void CompletePicker(const std::string&, int = 0);
   std::string StatePath() const;
   std::string LegacyStatePath() const;
   std::string StableStatePath() const;
@@ -133,15 +141,16 @@ private:
   std::map<std::string, std::map<std::string, ContactInfo>> m_Contacts;
   std::map<std::string, Conversation> m_Chats, m_SavedStates;
   std::string m_LastState, m_RestoreChat;
-  std::string m_InitialChat, m_InitialProfile, m_InitialRouteStatus;
+  std::string m_PinnedChat; // exact fork route for the lifetime of an explicitly pinned pane
+  std::string m_InitialChat, m_InitialProfile, m_InitialRouteStatus, m_InitialMessage;
   int64_t m_InitialRouteUntil = 0;
   HarborUiControl::Server m_UiControl;
   uint64_t m_PreviewSequence = 0;
   bool m_PreviewActive = false;
-  std::deque<std::string> m_PreviewOpens;
+  std::deque<std::pair<std::string, bool>> m_PreviewOpens;
   std::set<std::string> m_PendingPictures;
   int m_ControlReply = -1;
-  std::string m_ControlProfile, m_ControlConversation, m_ControlKey, m_ControlError;
+  std::string m_ControlProfile, m_ControlConversation, m_ControlMessage, m_ControlKey, m_ControlError;
   bool m_ControlPending = false, m_InDeskView = false, m_InColdDeskView = false;
   bool m_DeskParked = false;
   std::string UiSnapshot() const;
@@ -235,8 +244,13 @@ private:
   void ProcessEvents();
   void Event(std::shared_ptr<ServiceMessage>);
   void SortChats();
+  void PublishConversationCatalogue();
+  std::set<std::string> m_CatalogueReadyProfiles;
+  std::string m_LastConversationCatalogue;
+  std::string m_LastDuetPickerSnapshot;
+  bool m_ConversationCatalogueDirty = false;
   void Merge(Conversation&, const std::vector<ChatMessage>&, bool outOfSequence = false);
-  void OpenChat(const std::string&);
+  bool OpenChat(const std::string&);
   void Fetch(Conversation&, bool older = false, bool automatic = false);
   void Send();
   void BeginEdit(Conversation&, const std::string&);
@@ -246,6 +260,7 @@ private:
   void Notify(const std::string&);
   void Draw();
   void DrawDraftImages(Conversation&, int y);
+  void DrawDraftThumbnails(Conversation&, int top, int rows);
   void DrawMenu();
   void BuildRows();
   void Text(int, int, int, const std::wstring&, int color, bool bold = false);
@@ -280,17 +295,17 @@ private:
   void ResumeTerminal();
   void Actions(bool minimal = true, std::optional<std::pair<int, int>> anchor = {});
   void CloseMenu();
-  void Choose(int);
+  void Choose(int, bool mouse = false);
   void FilePicker(const std::string&);
   void RebuildFiles();
   void StageImages(const std::vector<std::string>&);
-  void AttachPreview(std::vector<std::string>);
+  bool AttachPreview(std::vector<std::string>);
   void SendAttachments(const std::vector<std::string>&);
   void MessageClick(int x, int y);
   void OpenLink(const std::string&);
   void SaveAttachment(const std::string&, const std::string&, const std::string&, bool openPicture = false);
   void OpenAttachment(const std::string&, const std::string&, const std::string&, bool preview = false);
-  void OpenPicture(const std::string&);
+  void OpenPicture(const std::string&, bool quickLook = false);
   void TryOpenPictures();
   void ClipboardPaste();
   HarborFormatting::Text Format(const Conversation&, const ChatMessage&, bool forceConceal = false) const;

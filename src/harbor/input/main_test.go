@@ -36,6 +36,10 @@ func TestStreamDecoder(t *testing.T) {
 			k := translate(e)
 			return k.kind == 1 && k.code == 'z' && k.mods == 33
 		}},
+		{"command Y", []string{"\x1b[121;9u"}, func(e uv.Event) bool {
+			k := translate(e)
+			return k.kind == 1 && k.code == 'y' && k.mods == 32
+		}},
 		{"legacy option slash", []string{"\x1b/"}, func(e uv.Event) bool {
 			k := translate(e)
 			return k.kind == 1 && k.code == '/' && k.mods == 2
