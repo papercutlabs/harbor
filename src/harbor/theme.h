@@ -50,6 +50,14 @@ enum Role
   LinkPlain,
   Title,
   TitleUnfocused,
+  Button,
+  ButtonOlder,
+  ButtonFocused,
+  ButtonPressed,
+  ButtonEnd,
+  ButtonOlderEnd,
+  ButtonFocusedEnd,
+  ButtonPressedEnd,
   RoleCount
 };
 enum Ink : short
@@ -104,6 +112,14 @@ constexpr std::array<Spec, RoleCount> Specs = { {
   { Blue, Default, Plain },        // LinkPlain
   { Blue, Default, Plain },        // Title: the pane header while it has the keyboard
   { Default, Default, Dim },       // TitleUnfocused
+  { Default, Raised, Plain },      // Button: a Telegram inline button on the newest message that has them
+  { Default, Box, Dim },           // ButtonOlder: buttons on older messages, quieter
+  { Blue, Default, Reverse },      // ButtonFocused: the button the keyboard is on
+  { Blue, Default, Reverse },      // ButtonPressed: pressed, until the bot answers
+  { Raised, Default, Plain },      // ButtonEnd: a rounded end, the fill's colour on the background
+  { Box, Default, Plain },         // ButtonOlderEnd
+  { Blue, Default, Plain },        // ButtonFocusedEnd
+  { Blue, Default, Plain },        // ButtonPressedEnd
 } };
 
 struct Surfaces

@@ -224,6 +224,21 @@ HarborDemo::Seed()
       add("studio", "leo", body + "selection-sentinel", 100 + i);
   }
   add("kleya", "kleya", "One conversation. A clear place to write. Everything else within reach.", 1);
+  // A bot step message with Telegram inline buttons (PCL-1859): one row of callback buttons as
+  // telegram-send --step sends, and a second row with the other kinds Harbor draws.
+  if (getenv("HARBOR_DEMO_BUTTONS"))
+  {
+    // An older step whose bot left its buttons in place, as bots other than Hive's do; drawn quieter.
+    add("kleya", "doug", "Step 3. What Jev needs to see.", 2);
+    m_Messages["kleya"].back().inlineKeyboard = { { { "Explain more", InlineButtonCallback, "step:3:5:more" } } };
+    add("kleya", "doug", "Step 4. Which questions to build first.", 2);
+    m_Messages["kleya"].back().inlineKeyboard = {
+      { { "Explain more", InlineButtonCallback, "step:4:5:more" }, { "Next", InlineButtonCallback, "step:4:5:next" } },
+      { { "Open the plan", InlineButtonUrl, "https://example.com/plan" },
+        { "Share", InlineButtonSwitchInline, "step 4" },
+        { "Copy id", InlineButtonCopyText, "PCL-1859" } },
+    };
+  }
   if (getenv("HARBOR_DEMO_RICH"))
     SeedRich(add);
 }
@@ -907,6 +922,32 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
           n->requestId = r->requestId;
           Later(DelayMs("HARBOR_DEMO_PICTURE_DELAY_MS"), n);
         }
+      break;
+    }
+    case SendCallbackQueryRequestType:
+    {
+      // Answers as Doug's bot does: a short answer, then the buttons removed from the message.
+      auto r = std::static_pointer_cast<SendCallbackQueryRequest>(request);
+      Record("callback chat=" + r->chatId + " msg=" + r->msgId + " data=" + r->data);
+      auto answer = std::make_shared<CallbackQueryAnswerNotify>(m_Id);
+      answer->requestId = r->requestId;
+      answer->chatId = r->chatId;
+      answer->msgId = r->msgId;
+      answer->success = true;
+      answer->text = "Click received. Waiting for the agent.";
+      Emit(answer);
+      auto& messages = m_Messages[r->chatId];
+      auto it = std::find_if(messages.begin(), messages.end(), [&](const ChatMessage& m) { return m.id == r->msgId; });
+      if (it != messages.end())
+      {
+        it->inlineKeyboard.clear();
+        auto edited = std::make_shared<NewMessagesNotify>(m_Id);
+        edited->chatId = r->chatId;
+        edited->success = true;
+        edited->sequence = false;
+        edited->chatMessages = { *it };
+        Emit(edited);
+      }
       break;
     }
     case SendReactionRequestType:

@@ -92,11 +92,14 @@ private:
 
 // Aggregate guards: adding a field to one of these structs changes its member count and
 // breaks this structured binding at compile time until the codec below is updated.
+// The 22nd member, inlineKeyboard, travels in MessageKeyboardNotify, not in a message's own
+// encoding, so a newer window still reads an older backend's messages.
 inline void GuardChatMessage(const ChatMessage& m)
 {
-  auto& [a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21] = m;
+  auto& [a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22] = m;
   (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7; (void)a8; (void)a9; (void)a10;
   (void)a11; (void)a12; (void)a13; (void)a14; (void)a15; (void)a16; (void)a17; (void)a18; (void)a19; (void)a20; (void)a21;
+  (void)a22;
 }
 inline void GuardChatInfo(const ChatInfo& c)
 {
@@ -154,6 +157,30 @@ inline void Get(Reader& r, ChatMessage& m)
   m.timeSent = r.I64();
   m.isOutgoing = r.B(); m.isRead = r.B(); m.isEdited = r.B(); m.isDeleted = r.B(); m.isPinned = r.B();
   m.hasMention = r.B();
+}
+inline void Put(Writer& w, const InlineKeyboard& k)
+{
+  w.U32((uint32_t)k.size());
+  for (auto& row : k)
+  {
+    w.U32((uint32_t)row.size());
+    for (auto& b : row) { w.S(b.text); w.U8((uint8_t)b.kind); w.S(b.data); }
+  }
+}
+inline void Get(Reader& r, InlineKeyboard& k)
+{
+  for (uint32_t i = 0, n = r.Count(); r.ok && i < n; ++i)
+  {
+    std::vector<InlineButton> row;
+    for (uint32_t j = 0, m = r.Count(); r.ok && j < m; ++j)
+    {
+      InlineButton b;
+      b.text = r.S(); b.kind = r.U8(); b.data = r.S();
+      if (b.kind > InlineButtonOther) r.ok = false;
+      row.push_back(b);
+    }
+    k.push_back(row);
+  }
 }
 inline void Put(Writer& w, const ChatInfo& c)
 {
@@ -276,6 +303,8 @@ inline bool EncodeRequest(const std::shared_ptr<RequestMessage>& p, std::string&
       w.S(q->chatId); w.S(q->query); w.B(q->pinned); w.I32(q->limit); w.I64(q->token);
       break;
     }
+    case SendCallbackQueryRequestType:
+    { auto q = std::static_pointer_cast<SendCallbackQueryRequest>(p); w.S(q->chatId); w.S(q->msgId); w.S(q->data); break; }
     default:
       return false;
   }
@@ -380,6 +409,8 @@ inline std::shared_ptr<RequestMessage> DecodeRequest(const std::string& in)
       p = q;
       break;
     }
+    case SendCallbackQueryRequestType:
+    { auto q = std::make_shared<SendCallbackQueryRequest>(); q->chatId = r.S(); q->msgId = r.S(); q->data = r.S(); p = q; break; }
     default:
       return nullptr;
   }
@@ -473,6 +504,19 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       auto n = std::static_pointer_cast<SearchMessagesNotify>(p);
       w.B(n->success); w.S(n->error); w.S(n->chatId); w.S(n->query); w.B(n->pinned); w.I64(n->token);
       w.I32(n->totalCount); PutVec(w, n->chatMessages);
+      break;
+    }
+    case CallbackQueryAnswerNotifyType:
+    {
+      auto n = std::static_pointer_cast<CallbackQueryAnswerNotify>(p);
+      w.S(n->chatId); w.S(n->msgId); w.B(n->success); w.S(n->text); w.B(n->showAlert); w.S(n->url); w.S(n->error);
+      break;
+    }
+    case MessageKeyboardNotifyType:
+    {
+      auto n = std::static_pointer_cast<MessageKeyboardNotify>(p);
+      w.S(n->chatId); w.U32((uint32_t)n->keyboards.size());
+      for (auto& k : n->keyboards) { w.S(k.first); Put(w, k.second); }
       break;
     }
     default:
@@ -580,6 +624,23 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
       auto n = std::make_shared<SearchMessagesNotify>(profileId);
       n->success = r.B(); n->error = r.S(); n->chatId = r.S(); n->query = r.S(); n->pinned = r.B();
       n->token = r.I64(); n->totalCount = r.I32(); GetVec(r, n->chatMessages);
+      p = n;
+      break;
+    }
+    case CallbackQueryAnswerNotifyType:
+    {
+      auto n = std::make_shared<CallbackQueryAnswerNotify>(profileId);
+      n->chatId = r.S(); n->msgId = r.S(); n->success = r.B(); n->text = r.S(); n->showAlert = r.B(); n->url = r.S();
+      n->error = r.S();
+      p = n;
+      break;
+    }
+    case MessageKeyboardNotifyType:
+    {
+      auto n = std::make_shared<MessageKeyboardNotify>(profileId);
+      n->chatId = r.S();
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i)
+      { std::pair<std::string, InlineKeyboard> k; k.first = r.S(); Get(r, k.second); n->keyboards.push_back(k); }
       p = n;
       break;
     }

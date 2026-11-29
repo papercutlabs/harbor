@@ -31,6 +31,10 @@
 #include <td/telegram/td_api.hpp>
 
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
 
 #include <td/telegram/Client.h>
 
@@ -1899,6 +1903,33 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
       }
       break;
 
+    case SendCallbackQueryRequestType:
+      {
+        auto request = std::static_pointer_cast<SendCallbackQueryRequest>(p_RequestMessage);
+        auto reply = std::make_shared<CallbackQueryAnswerNotify>(m_ProfileId);
+        reply->requestId = request->requestId;
+        reply->chatId = request->chatId;
+        reply->msgId = request->msgId;
+        auto query = td::td_api::make_object<td::td_api::getCallbackQueryAnswer>(
+          ChatNumber(request->chatId), StrUtil::NumFromHex<int64_t>(request->msgId),
+          td::td_api::make_object<td::td_api::callbackQueryPayloadData>(request->data));
+        SendQuery(std::move(query), [this, reply](Object object)
+        {
+          if (object->get_id() == td::td_api::error::ID)
+            reply->error = td::td_api::move_object_as<td::td_api::error>(object)->message_;
+          else if (object->get_id() == td::td_api::callbackQueryAnswer::ID)
+          {
+            auto answer = td::td_api::move_object_as<td::td_api::callbackQueryAnswer>(object);
+            reply->success = true;
+            reply->text = answer->text_;
+            reply->showAlert = answer->show_alert_;
+            reply->url = answer->url_;
+          }
+          CallMessageHandler(reply);
+        });
+      }
+      break;
+
     case SearchMessagesRequestType:
       {
         LOG_DEBUG("Search messages");
@@ -2937,6 +2968,21 @@ void TgChat::Impl::OnAuthStateUpdate()
       std::cout << "Telegram reauthentication for " << GetProfilePhoneNumber() << " required\n\n";
     }
 
+    // An agent signing in a PcL account approves the link from that account's own session: the
+    // link goes only to the private file HARBOR_LOGIN_LINK_FILE names, rewritten whenever Telegram
+    // renews it, and never to the terminal.
+    if (const char* linkFile = getenv("HARBOR_LOGIN_LINK_FILE"))
+    {
+      const std::string temporary = std::string(linkFile) + ".partial";
+      const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      const bool written = fd >= 0 && write(fd, state.link_.data(), state.link_.size()) == (ssize_t)state.link_.size();
+      if (fd >= 0) close(fd);
+      if (written && rename(temporary.c_str(), linkFile) == 0)
+        std::cout << "\nThe Telegram login link is in the file HARBOR_LOGIN_LINK_FILE names; approve it from the account's session.\n";
+      else
+        std::cout << "\nCould not write the Telegram login link to " << linkFile << ": " << strerror(errno) << "\n";
+      return;
+    }
     std::cout << "\nOpen Telegram on your phone, go to Settings -> Devices\n";
     std::cout << "and click Link Desktop Device and scan the QR code.\n\n";
     if (SetupUtil::HasGui())
@@ -3870,6 +3916,60 @@ void TgChat::Impl::TdMessageConvert(td::td_api::message& p_TdMessage, ChatMessag
   }
 
   p_ChatMessage.hasMention = p_TdMessage.contains_unread_mention_;
+
+  if (p_TdMessage.reply_markup_ && p_TdMessage.reply_markup_->get_id() == td::td_api::replyMarkupInlineKeyboard::ID)
+  {
+    auto& markup = static_cast<td::td_api::replyMarkupInlineKeyboard&>(*p_TdMessage.reply_markup_);
+    for (auto& tdRow : markup.rows_)
+    {
+      std::vector<InlineButton> row;
+      for (auto& tdButton : tdRow)
+      {
+        if (!tdButton) continue;
+        InlineButton button;
+        button.text = tdButton->text_;
+        auto* type = tdButton->type_.get();
+        switch (type ? type->get_id() : 0)
+        {
+          case td::td_api::inlineKeyboardButtonTypeCallback::ID:
+            button.kind = InlineButtonCallback;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeCallback*>(type)->data_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeUrl::ID:
+            button.kind = InlineButtonUrl;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeUrl*>(type)->url_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeLoginUrl::ID:
+            button.kind = InlineButtonLoginUrl;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeLoginUrl*>(type)->url_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeWebApp::ID:
+            button.kind = InlineButtonWebApp;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeWebApp*>(type)->url_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeCallbackWithPassword::ID:
+            button.kind = InlineButtonCallbackWithPassword;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeCallbackGame::ID: button.kind = InlineButtonCallbackGame; break;
+          case td::td_api::inlineKeyboardButtonTypeSwitchInline::ID:
+            button.kind = InlineButtonSwitchInline;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeSwitchInline*>(type)->query_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeBuy::ID: button.kind = InlineButtonBuy; break;
+          case td::td_api::inlineKeyboardButtonTypeUser::ID: button.kind = InlineButtonUser; break;
+          case td::td_api::inlineKeyboardButtonTypeCopyText::ID:
+            button.kind = InlineButtonCopyText;
+            button.data = static_cast<td::td_api::inlineKeyboardButtonTypeCopyText*>(type)->text_;
+            break;
+          case td::td_api::inlineKeyboardButtonTypeDisabled::ID: button.kind = InlineButtonDisabled; break;
+          default: button.kind = InlineButtonOther; break;
+        }
+        row.push_back(button);
+      }
+      if (!row.empty())
+        p_ChatMessage.inlineKeyboard.push_back(row);
+    }
+  }
 
   if (IsSelf(p_TdMessage.chat_id_))
   {
