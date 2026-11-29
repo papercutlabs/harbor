@@ -60,10 +60,18 @@ with tempfile.TemporaryDirectory(prefix='duet-attach-', dir='/tmp') as directory
         x, y = locate(terminal, 'first.png')
         assert y < locate(terminal, '› Draft preserved')[1], terminal.text
         assert 'Preview attachments' not in terminal.text and not opens.exists()
-        deadline = time.monotonic() + 5
-        while '▀' not in terminal.screen.display[y - 2][x:x + 16] and time.monotonic() < deadline:
-            terminal.pump(.05)
-        assert '▀' in terminal.screen.display[y - 2][x:x + 16], terminal.text
+        # Thumbnails are decoded by ffmpeg; generic hosted builders lack it and show the file glyph.
+        if shutil.which('ffmpeg'):
+            deadline = time.monotonic() + 5
+            while '▀' not in terminal.screen.display[y - 2][x:x + 16] and time.monotonic() < deadline:
+                terminal.pump(.05)
+            assert '▀' in terminal.screen.display[y - 2][x:x + 16], terminal.text
+        else:
+            deadline = time.monotonic() + 5
+            while not any('▧' in row[x:x + 16] for row in terminal.screen.display[y - 4:y]) and time.monotonic() < deadline:
+                terminal.pump(.05)
+            assert any('▧' in row[x:x + 16] for row in terminal.screen.display[y - 4:y]), terminal.text
+            print('SKIP thumbnail pixels: no ffmpeg on this host')
         evidence = os.environ.get('HARBOR_DRAFT_ATTACHMENT_EVIDENCE')
         if evidence:
             evidence = Path(evidence)
