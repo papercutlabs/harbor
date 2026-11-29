@@ -133,7 +133,7 @@ constexpr std::array<Spec, RoleCount> Specs = { {
   { Default, Lifted, Dim },        // SelectedMetadata: time, quote and marks on the selected card
   { Blue, Lifted, Plain },         // SelectedSender
   { Green, Lifted, Plain },        // SelectedSenderOut
-  { Blue, Lifted, Plain },         // SelectionMark: the accent bar at the selected card's left edge
+  { Default, Blue, Plain },        // SelectionMark: the accent bar at the selected card's left edge, a blank cell
   { Default, AccentFill, Plain },  // DialogSelected: a dialog's selected row
   { Blue, AccentFill, Plain },     // DialogSelectedMark: its arrow
   { Default, Default, Reverse },   // TextSelected: text selected for copying

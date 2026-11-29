@@ -2230,7 +2230,8 @@ Harbor::Draw()
       }
       Fill(y, x, w, color);
       // The selected card carries an accent bar down its left edge, which shows with no surface colours too.
-      if (selected) Text(y, x, 1, L"\u258C", SelectionMark);
+      // It is a blank cell in the accent colour, so the screen's text stays the message's own.
+      if (selected) Text(y, x, 1, L" ", SelectionMark);
       Text(y,
            x + 2,
            w - 4,
