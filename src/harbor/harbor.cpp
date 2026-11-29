@@ -5464,10 +5464,15 @@ Harbor::Dispatch(HarborInputEvent& event)
       key = 15;
     else if ((event.mods & 4) && event.code >= 'a' && event.code <= 'z')
       key = event.code - 'a' + 1;
-    // Command-Z undoes the last composer edit; Shift-Command-Z redoes it.
+    // Command-Z undoes the last composer edit; Shift-Command-Z and Command-Y (Ghostty's CSI 121;9u) redo it.
     else if ((event.mods & 32) && !(event.mods & 6) && (event.code == 'z' || event.code == 'Z'))
     {
       key = (event.mods & 1) || event.code == 'Z' ? RedoKey : UndoKey;
+      m_KeyIsSpecial = true;
+    }
+    else if (event.mods == 32 && event.code == 'y')
+    {
+      key = RedoKey;
       m_KeyIsSpecial = true;
     }
     else if (event.mods & (2 | 4 | 8 | 32))
