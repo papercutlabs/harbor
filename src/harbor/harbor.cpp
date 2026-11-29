@@ -709,6 +709,9 @@ Harbor::StatePath() const
 {
   if (!m_RestartStateId.empty())
     return FileUtil::GetApplicationDir() + "/harbor-state.window-" + m_RestartStateId;
+  // Duet opens each chat in its own window; its state follows the conversation, not the free slot.
+  if (!m_DuetStateKey.empty())
+    return FileUtil::GetApplicationDir() + "/harbor-state.duet-" + StrUtil::StrToHex(m_DuetStateKey);
   const auto stable = StableStatePath();
   return stable.empty() ? LegacyStatePath() : stable;
 }
@@ -881,7 +884,10 @@ Harbor::LoadState()
   const char* resume = getenv("HARBOR_RESTART_STATE_ID");
   if (resume && strlen(resume) == 32 && std::all_of(resume, resume + 32, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
     m_RestartStateId = resume;
+  if (getenv("DUET_HARBOR_CATALOGUE")) m_DuetStateKey = m_InitialChat;
   std::ifstream input(StatePath());
+  // A Duet chat's first window after the change reads the slot file it used before, so no draft is lost.
+  if (!m_DuetStateKey.empty() && !input) input.open(LegacyStatePath());
   // AcquireSlot holds this UI's numeric slot lock until exit. Never inspect another slot.
   // Read its previous state once; all writes for an update-opted surface use the stable path.
   if (!StableStatePath().empty())
