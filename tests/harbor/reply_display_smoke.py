@@ -52,9 +52,9 @@ if '--context-only' not in sys.argv:
             choose(t,'Quoted replies',appearance)
             for length in ('Full quote','Single line'):
                 choose(t,'Quote length',length)
-                prefs=(config/'harbor-appearance').read_text()
-                assert f'quote {("Plain","Left rule","Shaded").index(appearance)}\n' in prefs,prefs
-                assert f'quote_length {int(length=="Full quote")}\n' in prefs,prefs
+                prefs=(config/'harbor-appearance.json').read_text()
+                assert f'"quotedReplies": "{appearance.lower().replace(" ","-")}"' in prefs,prefs
+                assert f'"quoteLength": "{length.lower().replace(" ","-")}"' in prefs,prefs
                 for body in ('First received reply.','Outgoing wrapped reply.'):
                     start,end=quote_rows(t,body)
                     lines=t.screen.display[start:end+1]

@@ -457,6 +457,7 @@ Harbor::Init()
   // SetSession selects the view slot before Init; classic Harbor keeps slot 0.
   if (!m_Picker.Hosted()) LoadState();
   LoadAppearance();
+  StartAppearance();
   if (!m_InitialChat.empty())
   {
     m_RestoreChat.clear();
@@ -522,6 +523,10 @@ Harbor::ApplyTheme()
     const auto r = Resolve(Role(role), surfaces, COLORS);
     init_pair(role, r.fg, r.bg);
   }
+  // Inks the appearance file chooses; an eight-colour terminal shows a bright one as normal.
+  for (const auto& [role, ink] : { std::pair<int, short>{ Title, m_Look.titleInk }, { FieldEdge, m_Look.outlineInk },
+                                   { FieldEdgeFocused, m_Look.focusedOutlineInk } })
+    init_pair(role, ink >= COLORS ? (ink < 16 ? short(ink - 8) : short(-1)) : ink, Resolve(Role(role), surfaces, COLORS).bg);
 }
 void
 Harbor::ThemeReport(int code, int rgb)
@@ -529,7 +534,7 @@ Harbor::ThemeReport(int code, int rgb)
   if (code < 0 || code >= int(m_Reported.size())) return;
   m_Reported[code] = rgb;
   if (code != ReportedBg) return;
-  const auto surfaces = ChooseSurfaces(m_Reported, COLORS, m_Steps);
+  const auto surfaces = ChooseSurfaces(m_Reported, COLORS, m_Look.steps);
   if (surfaces == m_Surfaces) return;
   m_Surfaces = surfaces;
   m_Dirty.rows = true; // inline buttons are spaced by whether their fill differs from the panel's
@@ -729,6 +734,7 @@ Harbor::Run()
     TryRestartAll();
     if (!m_Running) break;
     PollUiControl();
+    if (m_AppearanceWatch.Changed()) LoadAppearance();
     TryOpenPictures();
     if (!m_MouseDown)
       ProcessEvents();
@@ -2093,7 +2099,7 @@ Harbor::Draw()
   // the title dims while the pane does not have the keyboard.
   std::wstring title = c ? W(c->name) : (m_DeskParked ? L"No chat" : L"Connecting…");
   const char* paneLabel = getenv("DUET_PANE_LABEL");
-  if (paneLabel && *paneLabel) title = W(paneLabel) + L" · " + title;
+  if (m_Look.paneLabel && paneLabel && *paneLabel) title = W(paneLabel) + L" · " + title;
   Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, title, m_Focused ? Title : TitleUnfocused, m_Focused);
   const std::wstring connection = !m_AuthOwner.empty()  ? L"● authenticating"
                                   : m_Connected.empty() ? L"○ connecting"
@@ -2440,7 +2446,7 @@ Harbor::Draw()
     Text(m_ComposerY + 1, m_MainX + 4, 2, L"›", Field);
     for (int i = 0; i < m_ComposerRows && m_ComposerFirstLine + i < int(draftLines.size()); i++)
       Text(m_ComposerY + 1 + i, m_MainX + 6, textWidth, draftLines[m_ComposerFirstLine + i], Field);
-    if (m_Steps.field > 0) DrawFieldEdge(m_ComposerY, m_MainX + 2, m_MainW - 4, m_ComposerRows + 2);
+    if (m_Look.outline) DrawFieldEdge(m_ComposerY, m_MainX + 2, m_MainW - 4, m_ComposerRows + 2);
   }
   else
   {
@@ -3108,44 +3114,82 @@ Harbor::UpdatePrompt()
                 { "Later", "", [this] { CloseMenu(); } } };
   m_Dirty = true;
 }
-// Appearance preferences are shared by this configuration's windows, separate from drafts.
+// Appearance preferences are shared by this configuration's windows, separate from drafts. They live
+// in harbor-appearance.json (see appearance.h); a saved change reaches every window through Watch.
+// Until that file exists, the key/value file harbor-appearance that earlier releases wrote is read.
 void
 Harbor::LoadAppearance()
 {
-  std::ifstream in(FileUtil::GetApplicationDir() + "/harbor-appearance");
-  std::string key;
-  int value;
-  while (in >> key >> value)
+  const auto directory = FileUtil::GetApplicationDir();
+  const auto path = directory + "/" + HarborAppearance::FileName;
+  std::string text;
+  const bool json = FileUtil::Exists(path);
+  if (json) text = FileUtil::ReadFile(path);
+  else text = "legacy\n" + FileUtil::ReadFile(directory + "/harbor-appearance");
+  if (text == m_AppearanceText) return;
+  m_AppearanceText = text;
+  std::vector<std::string> errors;
+  HarborAppearance::Look look;
+  if (json)
+    look = HarborAppearance::Parse(text, m_Look, errors);
+  else
   {
-    if (key == "quote" && value >= 0 && value < 3) m_QuoteAppearance = value;
-    if (key == "quote_length" && value >= 0 && value < 2) m_QuoteLength = value;
-    if (key == "messages" && value >= 0 && value < 2) m_MessageAppearance = value;
-    if (key == "timestamp" && value >= 0 && value < 2) m_TimestampPosition = value;
-    if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
-    if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
-    if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
-    if (key == "contrast_cards" && value >= 0 && value < 5) m_Steps.cards = value;
-    if (key == "contrast_field" && value >= 0 && value < 5) m_Steps.field = value;
-    if (key == "contrast_muted" && value >= 0 && value < 4) m_Steps.muted = value;
+    std::istringstream in(text.substr(7));
+    std::string key;
+    int value;
+    while (in >> key >> value)
+    {
+      if (key == "quote" && value >= 0 && value < 3) look.quote = value;
+      if (key == "quote_length" && value >= 0 && value < 2) look.quoteLength = value;
+      if (key == "messages" && value >= 0 && value < 2) look.messages = value;
+      if (key == "timestamp" && value >= 0 && value < 2) look.timestamp = value;
+      if (key == "commands" && value >= 0 && value < 9) look.commands = value;
+      if (key == "buttons" && value >= 0 && value < 3) look.buttonKey = value;
+      if (key == "button_ends" && value >= 0 && value < 2) look.buttonEnds = value;
+    }
   }
-  // A step changed in another window takes effect here when the settings next load.
-  if (m_Ready && m_Reported[ReportedBg] >= 0) ThemeReport(ReportedBg, m_Reported[ReportedBg]);
+  m_Look = look;
+  m_QuoteAppearance = look.quote, m_QuoteLength = look.quoteLength, m_MessageAppearance = look.messages;
+  m_TimestampPosition = look.timestamp, m_CommandHint = look.commands, m_ButtonKey = look.buttonKey;
+  m_ButtonEnds = look.buttonEnds;
+  if (!errors.empty())
+    Notify(errors.front() + (errors.size() > 1 ? " (" + std::to_string(errors.size() - 1) + " more)" : ""));
+  if (!m_Ready) return;
+  if (m_Reported[ReportedBg] >= 0) ThemeReport(ReportedBg, m_Reported[ReportedBg]);
+  ApplyTheme();
+  m_Dirty = true;
 }
+// Harbor's own menu writes every key; the schema it names is written beside it at start.
 bool
 Harbor::SaveAppearance()
 {
-  const auto path = FileUtil::GetApplicationDir() + "/harbor-appearance";
+  m_Look.quote = m_QuoteAppearance, m_Look.quoteLength = m_QuoteLength, m_Look.messages = m_MessageAppearance;
+  m_Look.timestamp = m_TimestampPosition, m_Look.commands = m_CommandHint, m_Look.buttonKey = m_ButtonKey;
+  m_Look.buttonEnds = m_ButtonEnds;
+  const auto text = HarborAppearance::Write(m_Look);
+  if (!WritePrivate(FileUtil::GetApplicationDir() + "/" + HarborAppearance::FileName, text))
+  { Notify("Could not save appearance settings"); return false; }
+  m_AppearanceText = text;
+  return true;
+}
+bool
+Harbor::WritePrivate(const std::string& path, const std::string& text)
+{
   const auto temporary = path + "." + std::to_string(getpid());
   std::ofstream out(temporary, std::ios::trunc);
-  out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
-      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
-      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\ncontrast_cards " << m_Steps.cards
-      << "\ncontrast_field " << m_Steps.field << "\ncontrast_muted " << m_Steps.muted << "\n";
+  out << text;
   out.close();
-  if (!out || rename(temporary.c_str(), path.c_str()) != 0)
-  { unlink(temporary.c_str()); Notify("Could not save appearance settings"); return false; }
-  chmod(path.c_str(), 0600);
+  if (!out || chmod(temporary.c_str(), 0600) != 0 || rename(temporary.c_str(), path.c_str()) != 0)
+  { unlink(temporary.c_str()); return false; }
   return true;
+}
+void
+Harbor::StartAppearance()
+{
+  const auto directory = FileUtil::GetApplicationDir();
+  const auto schema = directory + "/" + HarborAppearance::SchemaName;
+  if (FileUtil::ReadFile(schema) != HarborAppearance::Schema) WritePrivate(schema, HarborAppearance::Schema);
+  m_AppearanceWatch.Start(directory);
 }
 void
 Harbor::Settings()
