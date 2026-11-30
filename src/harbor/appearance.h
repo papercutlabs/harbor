@@ -31,7 +31,7 @@ constexpr const char* SchemaName = "harbor-appearance.schema.json";
 
 struct Look
 {
-  int quote = 1, quoteLength = 0, messages = 0, timestamp = 1, commands = 0, buttonKey = 0, buttonEnds = 0;
+  int quote = 1, quoteLength = 0, messages = 0, timestamp = 1, commands = 0, buttonKey = 0, buttonEnds = 0, mentionKey = 0;
   bool paneLabel = true, outline = false;
   short titleInk = HarborTheme::Blue, outlineInk = HarborTheme::BrightBlack, focusedOutlineInk = HarborTheme::Blue;
   HarborTheme::Steps steps;
@@ -57,6 +57,7 @@ Choices()
                                          "between-quota-and-chat", "off" } },
     { "buttonKey", &Look::buttonKey, { "tab", "ctrl-n", "off" } },
     { "buttonEnds", &Look::buttonEnds, { "rounded", "square" } },
+    { "mentionKey", &Look::mentionKey, { "ctrl-p", "ctrl-y", "off" } },
   };
   return choices;
 }
@@ -448,6 +449,7 @@ constexpr const char* Schema = R"SCHEMA({
     "commandsHint": { "description": "Where the Ctrl+/ Commands hint is shown.", "enum": ["chat-title", "composer-divider", "above-prompt-right", "above-prompt-left", "empty-prompt", "footer-keycap", "contracts-while-typing", "prompt-key-only", "between-quota-and-chat", "off"], "default": "chat-title" },
     "buttonKey": { "description": "The key that moves the keyboard onto a message's Telegram buttons.", "enum": ["tab", "ctrl-n", "off"], "default": "tab" },
     "buttonEnds": { "description": "Whether a Telegram button's ends are rounded or square.", "enum": ["rounded", "square"], "default": "rounded" },
+    "mentionKey": { "description": "The key that lists a group's members to mention, besides typing @.", "enum": ["ctrl-p", "ctrl-y", "off"], "default": "ctrl-p" },
     "title": {
       "description": "The pane's title line.",
       "type": "object",

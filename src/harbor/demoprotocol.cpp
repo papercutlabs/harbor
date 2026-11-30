@@ -9,6 +9,7 @@
 #include "launchroute.h"
 #include "wire.h"
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <fstream>
 
@@ -948,6 +949,32 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
         edited->chatMessages = { *it };
         Emit(edited);
       }
+      break;
+    }
+    case GetGroupMembersRequestType:
+    {
+      // Groups and forum topics list the same members; a private chat lists none.
+      auto r = std::static_pointer_cast<GetGroupMembersRequest>(request);
+      auto n = std::make_shared<NewGroupMembersNotify>(m_Id);
+      n->requestId = r->requestId;
+      n->chatId = r->chatId;
+      const auto duet = DuetChats();
+      const bool group = r->chatId.find('#') != std::string::npos || r->chatId == "studio" || r->chatId == "hive" ||
+                         std::any_of(duet.begin(), duet.end(), [&](const DuetChat& c) { return c.Id() == r->chatId; });
+      if (group)
+        for (const auto& member : std::vector<std::array<const char*, 3>>{
+               { "kleya", "Kleya", "kleya" }, { "doug", "Doug", "doug_secretary" }, { "amelia", "Amelia Tan", "amelia" },
+               { "ambrose", "Ambrose Lee", "" }, { "leo", "Leo Marsh", "leo" }, { "asha", "Asha", "" },
+               { "self", "You", "" } })
+        {
+          ContactInfo c;
+          c.id = member[0];
+          c.name = member[1];
+          c.isSelf = c.id == "self";
+          if (*member[2]) n->usernames[c.id] = member[2];
+          n->contactInfos.push_back(c);
+        }
+      Emit(n);
       break;
     }
     case SendReactionRequestType:

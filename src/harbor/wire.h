@@ -305,6 +305,8 @@ inline bool EncodeRequest(const std::shared_ptr<RequestMessage>& p, std::string&
     }
     case SendCallbackQueryRequestType:
     { auto q = std::static_pointer_cast<SendCallbackQueryRequest>(p); w.S(q->chatId); w.S(q->msgId); w.S(q->data); break; }
+    case GetGroupMembersRequestType:
+    { auto q = std::static_pointer_cast<GetGroupMembersRequest>(p); w.S(q->chatId); break; }
     default:
       return false;
   }
@@ -411,6 +413,8 @@ inline std::shared_ptr<RequestMessage> DecodeRequest(const std::string& in)
     }
     case SendCallbackQueryRequestType:
     { auto q = std::make_shared<SendCallbackQueryRequest>(); q->chatId = r.S(); q->msgId = r.S(); q->data = r.S(); p = q; break; }
+    case GetGroupMembersRequestType:
+    { auto q = std::make_shared<GetGroupMembersRequest>(); q->chatId = r.S(); p = q; break; }
     default:
       return nullptr;
   }
@@ -517,6 +521,13 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       auto n = std::static_pointer_cast<MessageKeyboardNotify>(p);
       w.S(n->chatId); w.U32((uint32_t)n->keyboards.size());
       for (auto& k : n->keyboards) { w.S(k.first); Put(w, k.second); }
+      break;
+    }
+    case NewGroupMembersNotifyType:
+    {
+      auto n = std::static_pointer_cast<NewGroupMembersNotify>(p);
+      w.S(n->chatId); PutVec(w, n->contactInfos); w.U32((uint32_t)n->usernames.size());
+      for (auto& u : n->usernames) { w.S(u.first); w.S(u.second); }
       break;
     }
     default:
@@ -641,6 +652,14 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
       n->chatId = r.S();
       for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i)
       { std::pair<std::string, InlineKeyboard> k; k.first = r.S(); Get(r, k.second); n->keyboards.push_back(k); }
+      p = n;
+      break;
+    }
+    case NewGroupMembersNotifyType:
+    {
+      auto n = std::make_shared<NewGroupMembersNotify>(profileId);
+      n->chatId = r.S(); GetVec(r, n->contactInfos);
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i) { auto id = r.S(); n->usernames[id] = r.S(); }
       p = n;
       break;
     }
