@@ -8,6 +8,7 @@
 #include "uicontrol.h"
 #include "protocol.h"
 #include "input.h"
+#include "appearance.h"
 #include "theme.h"
 #include <deque>
 #include <functional>
@@ -274,8 +275,14 @@ private:
   void ThemeReport(int code, int rgb);
   HarborTheme::Reported m_Reported{};
   HarborTheme::Surfaces m_Surfaces;
+  HarborAppearance::Look m_Look; // the appearance file's settings, last good values
+  HarborAppearance::Watch m_AppearanceWatch;
+  std::string m_AppearanceText; // the text m_Look was last read from, so an unrelated write changes nothing
+  bool WritePrivate(const std::string& path, const std::string& text);
+  void StartAppearance();
   bool m_Focused = true;
   void Fill(int, int, int, int color);
+  void DrawFieldEdge(int y, int x, int width, int height);
   void KeyPress(wint_t);
   void Mouse(const MEVENT& e, bool wheelDown = false, int wheelTicks = 1);
   void ReadInput();

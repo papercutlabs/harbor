@@ -60,6 +60,27 @@ Ghostty's `macos-option-as-alt`, which Duet does not set, so Ghostty sends it on
 layouts and types a character on any other. Anyone who binds an Option key to Harbor sets `macos-option-as-alt` in
 their Ghostty config first.
 
+## Appearance file
+
+Every look setting lives in `harbor-appearance.json` in Harbor's configuration directory (`~/.config/harbor`, or
+the directory given with `-d`; Duet's live profile is `~/.duet-trial/harbor-live`). Harbor writes its JSON Schema
+beside it as `harbor-appearance.schema.json`, and the file names it in `"$schema"`; the schema describes every key
+and its allowed values. Values name choices, step sizes or theme palette entries (`"blue"`, `"bright-black"`,
+`"foreground"` or an index 0-255), never hex colours, so the terminal's theme supplies every colour. A missing key
+takes its default and a missing file is the default look. A saved change appears in every open Harbor window at
+once. A value that is not allowed is refused on the status line, naming the key and what is allowed, and that key
+keeps its last good value. Choosing a setting in Commands → Settings rewrites the file with every key.
+Until the file exists, Harbor reads the `harbor-appearance` file earlier releases wrote.
+
+```json
+{
+  "$schema": "harbor-appearance.schema.json",
+  "cards": { "step": 1 },
+  "input": { "fillStep": 1, "outline": true, "outlineInk": "bright-black", "focusedOutlineInk": "blue" },
+  "mutedText": { "level": 1 }
+}
+```
+
 ## Formatting
 
 Telegram messages keep their original text and formatting ranges (TDLib UTF-16 offsets) beside nchat's Markdown-style text, so Harbor shows bold, italic, underline, strikethrough, code, block and expandable quotes, spoilers and named links without guessing from markup. A Telegram message without formatting shows literal text, stars and backticks included. Older cached messages without ranges use the previous Markdown reading. Shell blocks omit the language label. Each code block has a top-right copy icon, beside its first line when there is room and above it when that line fills the width. Other named code blocks keep a small `‹language›` header; whole-message and code copies never include headers, quote bars or line wrapping. Spoilers show as `▒` until Reveal spoiler, also in previews and reply excerpts. Strikethrough uses a combining long-stroke overlay because ncurses has no strike attribute; `HARBOR_STRIKE=dim` selects a dimmed fallback. The overlay is a Unicode fallback, not a terminal strike capability: how it looks depends on the font, and with `HARBOR_STRIKE=dim` struck text takes the dimmed metadata colour instead of its link or code colour. Tabs inside code display as one space in the conversation; copies keep the original tabs. Forwarding uses the decoded message text (never markup) and refuses while a spoiler is hidden. Picker previews of native messages are shown literally.
