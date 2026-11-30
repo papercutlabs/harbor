@@ -274,8 +274,10 @@ private:
   void ThemeReport(int code, int rgb);
   HarborTheme::Reported m_Reported{};
   HarborTheme::Surfaces m_Surfaces;
+  HarborTheme::Steps m_Steps; // contrast steps from the appearance settings
   bool m_Focused = true;
   void Fill(int, int, int, int color);
+  void DrawFieldEdge(int y, int x, int width, int height);
   void KeyPress(wint_t);
   void Mouse(const MEVENT& e, bool wheelDown = false, int wheelTicks = 1);
   void ReadInput();

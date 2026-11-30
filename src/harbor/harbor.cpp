@@ -529,7 +529,7 @@ Harbor::ThemeReport(int code, int rgb)
   if (code < 0 || code >= int(m_Reported.size())) return;
   m_Reported[code] = rgb;
   if (code != ReportedBg) return;
-  const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
+  const auto surfaces = ChooseSurfaces(m_Reported, COLORS, m_Steps);
   if (surfaces == m_Surfaces) return;
   m_Surfaces = surfaces;
   m_Dirty.rows = true; // inline buttons are spaced by whether their fill differs from the panel's
@@ -1803,6 +1803,23 @@ Harbor::Fill(int y, int x, int width, int color)
 {
   Text(y, x, width, L"", color);
 }
+// The composer's outline: one-eighth blocks along the inside of its filled rows, so the line sits
+// on the fill's own edge. Blue while the pane has the keyboard, the theme's bright black otherwise.
+void
+Harbor::DrawFieldEdge(int y, int x, int width, int height)
+{
+  if (width < 2 || height < 2) return;
+  const int role = m_Focused ? FieldEdgeFocused : FieldEdge;
+  const std::wstring top = L"\U0001FB7D" + std::wstring(width - 2, L'▔') + L"\U0001FB7E",
+                     bottom = L"\U0001FB7C" + std::wstring(width - 2, L'▁') + L"\U0001FB7F";
+  Text(y, x, width, top, role);
+  for (int row = 1; row < height - 1; ++row)
+  {
+    Text(y + row, x, 1, L"▏", role);
+    Text(y + row, x + width - 1, 1, L"▕", role);
+  }
+  Text(y + height - 1, x, width, bottom, role);
+}
 
 void
 Harbor::BuildRows()
@@ -2407,7 +2424,7 @@ Harbor::Draw()
            Accent);
     if (draftImages && !thumbnails) DrawDraftImages(*c, m_ComposerY - 1);
     for (int row = 0; row < m_ComposerRows + 2; ++row)
-      Fill(m_ComposerY + row, m_MainX + 2, m_MainW - 4, Surface);
+      Fill(m_ComposerY + row, m_MainX + 2, m_MainW - 4, Field);
     if (thumbnails && m_Menu.empty())
       DrawDraftThumbnails(*c, thumbnailRows ? attachmentBottom - thumbnailRows : m_ComposerY,
                           std::max(1, thumbnailRows));
@@ -2420,9 +2437,10 @@ Harbor::Draw()
       if (point.row >= m_ComposerFirstLine + m_ComposerRows)
         m_ComposerFirstLine = point.row - m_ComposerRows + 1;
     }
-    Text(m_ComposerY + 1, m_MainX + 4, 2, L"›", Surface);
+    Text(m_ComposerY + 1, m_MainX + 4, 2, L"›", Field);
     for (int i = 0; i < m_ComposerRows && m_ComposerFirstLine + i < int(draftLines.size()); i++)
-      Text(m_ComposerY + 1 + i, m_MainX + 6, textWidth, draftLines[m_ComposerFirstLine + i], Surface);
+      Text(m_ComposerY + 1 + i, m_MainX + 6, textWidth, draftLines[m_ComposerFirstLine + i], Field);
+    if (m_Steps.field > 0) DrawFieldEdge(m_ComposerY, m_MainX + 2, m_MainW - 4, m_ComposerRows + 2);
   }
   else
   {
@@ -2457,7 +2475,7 @@ Harbor::Draw()
     {
       x = std::max(m_MainX + 2, x);
       Text(y, x, std::min(Width(hint), m_W - x - 1), hint,
-           (m_CommandHint == 4 || m_CommandHint == 6 || m_CommandHint == 7) ? Surface : Muted);
+           (m_CommandHint == 4 || m_CommandHint == 6 || m_CommandHint == 7) ? Field : Muted);
       m_Hits.push_back({ y, x, std::min(Width(hint), m_W - x - 1), "commands", "" });
     }
   }
@@ -3106,7 +3124,12 @@ Harbor::LoadAppearance()
     if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
     if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
     if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
+    if (key == "contrast_cards" && value >= 0 && value < 5) m_Steps.cards = value;
+    if (key == "contrast_field" && value >= 0 && value < 5) m_Steps.field = value;
+    if (key == "contrast_muted" && value >= 0 && value < 4) m_Steps.muted = value;
   }
+  // A step changed in another window takes effect here when the settings next load.
+  if (m_Ready && m_Reported[ReportedBg] >= 0) ThemeReport(ReportedBg, m_Reported[ReportedBg]);
 }
 bool
 Harbor::SaveAppearance()
@@ -3116,7 +3139,8 @@ Harbor::SaveAppearance()
   std::ofstream out(temporary, std::ios::trunc);
   out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
       << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
-      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\n";
+      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\ncontrast_cards " << m_Steps.cards
+      << "\ncontrast_field " << m_Steps.field << "\ncontrast_muted " << m_Steps.muted << "\n";
   out.close();
   if (!out || rename(temporary.c_str(), path.c_str()) != 0)
   { unlink(temporary.c_str()); Notify("Could not save appearance settings"); return false; }
