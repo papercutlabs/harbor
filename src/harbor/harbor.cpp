@@ -1991,6 +1991,7 @@ Harbor::BuildRows()
       std::string value;
       for (auto& r : m.reactions.emojiCounts)
         value += r.first + " " + std::to_string(r.second) + " ";
+      m_Rows.push_back({ L"", id, m.isOutgoing, false });
       m_Rows.push_back({ W(value), id, m.isOutgoing, false });
     }
     if (m_TimestampPosition == 1)
