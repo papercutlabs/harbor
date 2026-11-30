@@ -847,6 +847,7 @@ public:
   virtual MessageType GetMessageType() const { return NewGroupMembersNotifyType; }
   std::string chatId;
   std::vector<ContactInfo> contactInfos;
+  std::map<std::string, std::string> usernames; // userId -> active Telegram username, when the member has one
 };
 
 class UpdateArchivedNotify : public ServiceMessage

@@ -52,6 +52,7 @@ struct Attachment
   std::string error; // backend start failure, shown to the user
   std::string pending; // bytes read after the welcome (for example replayed events)
   std::string generation; // local lifetime record; empty for a legacy backend, no wire field
+  std::string version; // the backend's Harbor version, from its welcome
 };
 
 // Connect to the running backend, or spawn one with an inherited connection. Serialised by an
@@ -93,7 +94,7 @@ private:
 class Connection
 {
 public:
-  Connection(int p_Fd, const std::string& p_Pending, uint32_t p_Id = 0);
+  Connection(int p_Fd, const std::string& p_Pending, uint32_t p_Id = 0, const std::string& p_BackendVersion = {});
   ~Connection();
   void Start(); // begins reading; replays events for all registered handlers
   void Stop(); // freezes I/O and dispatches unconfirmed sends before the UI's final save
@@ -110,6 +111,7 @@ private:
   void End(const std::string& p_Reason);
   void RecoverUnknown();
   uint32_t m_Id = 0;
+  bool m_Members = false; // the backend answers GetGroupMembers (0.1.41 and later)
   int m_Fd = -1;
   std::string m_Pending;
   std::thread m_Reader;

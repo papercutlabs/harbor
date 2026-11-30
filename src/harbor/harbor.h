@@ -1,5 +1,6 @@
 #pragma once
 #include "format.h"
+#include "mention.h"
 #include "picker.h"
 #include "typing.h"
 #include "deskhost.h"
@@ -298,6 +299,24 @@ private:
   int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0;
   int m_ButtonKey = 0; // the key that reaches a message's buttons: 0 Tab, 1 Ctrl+N, 2 none
   int m_ButtonEnds = 0; // 0 rounded, 1 square
+  int m_MentionKey = 0; // the key that lists a group's members to mention: 0 Ctrl+P, 1 Ctrl+Y, 2 none
+  static std::vector<std::string> MentionKeys();
+  // Members of each group conversation (by Key), from the backend; typing @ there suggests them.
+  std::map<std::string, std::vector<HarborMention::Member>> m_Members;
+  // The open suggestion list: the "@" it began at in that conversation's draft and the chosen row.
+  struct MentionList
+  {
+    bool open = false;
+    std::string key;
+    size_t at = 0;
+    int option = 0, offset = 0;
+    std::wstring query;
+  } m_Mention;
+  void OpenMention();
+  void RequestMembers(const Conversation&);
+  std::vector<const HarborMention::Member*> MentionMatches();
+  bool MentionKey(wint_t);
+  void DrawMention(const std::vector<const HarborMention::Member*>&, int atY, int atX);
   // Optional Desk entries named by HARBOR_DESK_COMMANDS, each run as an argv child on this same terminal.
   std::vector<Option> DeskOptions(bool help = false);
   HarborDeskHost m_DeskHost;

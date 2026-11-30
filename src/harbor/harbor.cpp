@@ -1342,6 +1342,21 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       }
       break;
     }
+    case NewGroupMembersNotifyType:
+    {
+      auto n = std::static_pointer_cast<NewGroupMembersNotify>(e);
+      std::vector<HarborMention::Member> members;
+      for (const auto& contact : n->contactInfos)
+      {
+        if (contact.isSelf || contact.name.empty())
+          continue;
+        auto username = n->usernames.find(contact.id);
+        members.push_back({ contact.id, W(contact.name), username == n->usernames.end() ? L"" : W(username->second) });
+      }
+      m_Members[Key(p, n->chatId)] = std::move(members);
+      m_Dirty.value = true; // the suggestion list redraws; message rows keep their layout
+      break;
+    }
     case NewContactsNotifyType:
     {
       auto n = std::static_pointer_cast<NewContactsNotify>(e);
@@ -2036,6 +2051,7 @@ Harbor::Draw()
   int textWidth = std::max(1, m_MainW - 11);
   auto draftLayout = Layout(c ? c->draft : L"", textWidth);
   auto& draftLines = draftLayout.lines;
+  const auto mentions = MentionMatches();
   m_ComposerRows = std::min(std::max(2, std::min(5, m_H / 4)), std::max(2, int(draftLines.size())));
   m_ComposerY = m_H - 4 - m_ComposerRows;
   const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
@@ -2431,6 +2447,8 @@ Harbor::Draw()
   }
   if (m_ButtonFocus.on)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"BUTTONS · ← → move · Enter presses · Esc", Muted);
+  else if (!mentions.empty())
+    Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MENTION · ↑↓ · Tab inserts · Esc", Muted);
   else if (m_Browse)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MESSAGES · ↑↓ · Enter", Muted);
   {
@@ -2466,7 +2484,7 @@ Harbor::Draw()
     // when no hint is there, and ends in "…" past those two lines or when a hint holds that row.
     const int w = std::max(1, m_MainW - 4);
     const auto status = W(m_Status);
-    const bool hintRow = m_ButtonFocus.on || m_Browse || m_CommandHint == 5 ||
+    const bool hintRow = m_ButtonFocus.on || !mentions.empty() || m_Browse || m_CommandHint == 5 ||
                          (c && !c->follow && c->scroll + std::max(1, m_Bottom - m_Top) < int(m_Rows.size()) - 2);
     const auto layout = Width(status) > w && !hintRow ? Layout(status, w) : TextLayout{};
     if (layout.lines.size() >= 2 && !layout.sources[1].empty())
@@ -2507,6 +2525,13 @@ Harbor::Draw()
   // Paint fixed chrome before the active input positions its terminal cursor.
   for (int row = 0; row < stripHeight; ++row)
     Text(row, 0, m_W, m_DeskStrip.Rows()[row], Muted);
+  if (!mentions.empty())
+  {
+    // The list sits on the row above the "@", its names starting under it.
+    auto at = CursorPoint(draftLayout, m_Mention.at, false);
+    const int row = at.row - m_ComposerFirstLine;
+    DrawMention(mentions, m_ComposerY + 1 + std::clamp(row, 0, m_ComposerRows - 1), m_MainX + 6 + at.col);
+  }
   if (!m_Menu.empty())
     DrawMenu();
   if (c && m_Menu.empty() && !m_Browse)
@@ -2613,6 +2638,8 @@ Harbor::Insert(const std::wstring& text)
   c->cursor += text.size();
   m_Browse = false;
   m_Dirty = true;
+  if (text == L"@")
+    OpenMention();
 }
 void
 Harbor::EditKey(wint_t k)
@@ -2821,6 +2848,14 @@ Harbor::Send()
   }
   m.text = S(c->draft);
   m.richText.clear();
+  m.mentions.clear();
+  if (auto members = m_Members.find(m_Current); members != m_Members.end())
+  {
+    std::map<std::string, std::string> names;
+    for (const auto& member : members->second)
+      names[S(member.name)] = member.id;
+    m.mentions = HarborMention::Parse(m.text, names);
+  }
   m.quotedId = c->reply;
   m.quotedChatId = c->id;
   if (!c->reply.empty())
@@ -3106,6 +3141,7 @@ Harbor::LoadAppearance()
     if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
     if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
     if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
+    if (key == "mention_key" && value >= 0 && value < 3) m_MentionKey = value;
   }
 }
 bool
@@ -3116,7 +3152,7 @@ Harbor::SaveAppearance()
   std::ofstream out(temporary, std::ios::trunc);
   out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
       << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
-      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\n";
+      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\nmention_key " << m_MentionKey << "\n";
   out.close();
   if (!out || rename(temporary.c_str(), path.c_str()) != 0)
   { unlink(temporary.c_str()); Notify("Could not save appearance settings"); return false; }
@@ -3140,6 +3176,7 @@ Harbor::Settings()
     { "Commands hint", hints[m_CommandHint], [this] { AppearanceChoices("commands"); } },
     { "Button key", ButtonKeys()[m_ButtonKey], [this] { AppearanceChoices("buttons"); } },
     { "Button ends", m_ButtonEnds ? "Square" : "Rounded", [this] { AppearanceChoices("button_ends"); } },
+    { "Mention key", MentionKeys()[m_MentionKey], [this] { AppearanceChoices("mention_key"); } },
     { "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } }
   };
   m_Dirty = true;
@@ -3156,6 +3193,7 @@ Harbor::AppearanceChoices(const std::string& field)
   if (field == "timestamp") { labels = { "Top right", "Bottom right" }; selected = m_TimestampPosition; }
   if (field == "buttons") { labels = ButtonKeys(); selected = m_ButtonKey; }
   if (field == "button_ends") { labels = { "Rounded", "Square" }; selected = m_ButtonEnds; }
+  if (field == "mention_key") { labels = MentionKeys(); selected = m_MentionKey; }
   if (field == "commands")
   {
     labels = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left", "Empty prompt",
@@ -3171,6 +3209,7 @@ Harbor::AppearanceChoices(const std::string& field)
       if (field == "commands") m_CommandHint = i;
       if (field == "buttons") m_ButtonKey = i;
       if (field == "button_ends") m_ButtonEnds = i;
+      if (field == "mention_key") m_MentionKey = i;
       SaveAppearance(); CloseMenu();
     } });
   m_Dirty = true;
@@ -3258,6 +3297,10 @@ Harbor::Help()
   m_Options = {
     { "Compose", "Enter sends · Shift+Enter / Ctrl+J newline", [this] { CloseMenu(); } },
     { "Clear chat draft", "Ctrl+C", [this] { CloseMenu(); } },
+    { "Mention a group member",
+      "Type @ · " + (m_MentionKey < 2 ? MentionKeys()[m_MentionKey] + " lists members · " : std::string()) +
+        "↑↓ · Tab or Enter inserts",
+      [this] { CloseMenu(); } },
     { "Commands", "Ctrl+O / Ctrl+/ · / is literal text", [this] { CloseMenu(); } },
     UsesNativeDuetPicker()
       ? Option{ "Latest messages", "Ctrl+G", [this] { CloseMenu(); } }
@@ -4677,6 +4720,178 @@ Harbor::ButtonKey(wint_t k)
   f.on = false;
   return k == 27; // Esc only leaves the buttons; anything else also does what it does in the draft
 }
+std::vector<std::string>
+Harbor::MentionKeys()
+{
+  return { "Ctrl+P", "Ctrl+Y", "Off" };
+}
+// Asked each time a list opens, so it follows who is in the group; a private chat answers with none.
+// Not counted in m_Requests: fetching members is not an edit boundary for the composer's undo.
+void
+Harbor::RequestMembers(const Conversation& c)
+{
+  auto it = m_Protocols.find(c.profile);
+  if (it == m_Protocols.end())
+    return;
+  auto r = std::make_shared<GetGroupMembersRequest>();
+  r->chatId = c.id;
+  HarborTrace::Request("ui.request", r);
+  it->second->SendRequest(r);
+}
+// A typed "@" at the start of the draft or after a space begins a mention; "a@b" does not.
+void
+Harbor::OpenMention()
+{
+  auto* c = Current();
+  if (!c || !m_Menu.empty() || c->cursor == 0 || c->cursor > c->draft.size())
+    return;
+  const size_t at = c->cursor - 1;
+  if (c->draft[at] != L'@' || (at > 0 && !iswspace(c->draft[at - 1])))
+    return;
+  m_Mention = { true, m_Current, at, 0, 0, L"" };
+  RequestMembers(*c);
+}
+// The members the text between the "@" and the caret suggests. The list closes when the caret leaves the
+// mention, the "@" goes, a line breaks, or a space leaves nothing matching. Empty while members are loading.
+std::vector<const HarborMention::Member*>
+Harbor::MentionMatches()
+{
+  std::vector<const HarborMention::Member*> out;
+  auto& s = m_Mention;
+  if (!s.open)
+    return out;
+  auto* c = Current();
+  if (!c || s.key != m_Current || !m_Menu.empty() || m_Browse || m_ButtonFocus.on || s.at >= c->draft.size() ||
+      c->draft[s.at] != L'@' || c->cursor <= s.at || c->cursor > c->draft.size())
+  {
+    s.open = false;
+    return out;
+  }
+  const auto query = c->draft.substr(s.at + 1, c->cursor - s.at - 1);
+  if (query.find(L'\n') != std::wstring::npos)
+  {
+    s.open = false;
+    return out;
+  }
+  auto members = m_Members.find(s.key);
+  if (members == m_Members.end())
+    return out;
+  for (const auto& member : members->second)
+    if (HarborMention::Matches(query, member))
+      out.push_back(&member);
+  if (out.empty() && query.find_first_of(L" \t") != std::wstring::npos)
+  {
+    s.open = false;
+    return out;
+  }
+  if (query != s.query)
+  {
+    s.query = query;
+    s.option = 0;
+    s.offset = 0;
+  }
+  s.option = std::clamp(s.option, 0, std::max(0, int(out.size()) - 1));
+  return out;
+}
+// While the list shows: ↑ ↓ choose, Tab or Enter inserts, Esc closes; every other key edits the draft.
+// The mention key lists the members without typing "@".
+bool
+Harbor::MentionKey(wint_t k)
+{
+  if (k == KEY_MOUSE || k == KEY_RESIZE)
+    return false;
+  auto* c = Current();
+  const auto matches = MentionMatches();
+  auto& s = m_Mention;
+  if (matches.empty())
+  {
+    const bool trigger = !m_KeyIsSpecial && ((m_MentionKey == 0 && k == 16) || (m_MentionKey == 1 && k == 25));
+    if (!trigger || !c || !m_Menu.empty())
+      return false;
+    if (auto known = m_Members.find(m_Current); known != m_Members.end() && known->second.empty())
+    {
+      Notify("No group members to mention in this chat");
+      return true;
+    }
+    c->cursor = std::min(c->cursor, c->draft.size());
+    const bool spaced = c->cursor == 0 || iswspace(c->draft[c->cursor - 1]);
+    Insert(spaced ? L"@" : L" @");
+    if (!spaced)
+      OpenMention();
+    return true;
+  }
+  if (k == KEY_UP || k == KEY_DOWN)
+  {
+    s.option = std::clamp(s.option + (k == KEY_UP ? -1 : 1), 0, int(matches.size()) - 1);
+    return true;
+  }
+  if (k == 9 || k == 13 || k == KEY_ENTER)
+  {
+    const auto token = HarborMention::Token(matches[s.option]->name) + L" ";
+    c->draft.replace(s.at, c->cursor - s.at, token);
+    c->cursor = s.at + token.size();
+    c->cursorAtRowEnd = false;
+    s.open = false;
+    m_ComposerFollowCursor = true;
+    return true;
+  }
+  if (k == 27)
+  {
+    s.open = false;
+    return true;
+  }
+  return false;
+}
+// Drawn as Harbor's other popups are: the dialog fill inside a rounded accent border, the chosen row on the
+// accent fill with its mark, usernames quiet at the right. Its width follows the group's longest entry so it
+// keeps still while filtering.
+void
+Harbor::DrawMention(const std::vector<const HarborMention::Member*>& matches, int atY, int atX)
+{
+  auto& s = m_Mention;
+  const int count = int(matches.size());
+  const int rows = std::min({ count, 6, std::max(1, atY - 3 - m_Top) });
+  if (s.option < s.offset)
+    s.offset = s.option;
+  if (s.option >= s.offset + rows)
+    s.offset = s.option - rows + 1;
+  s.offset = std::clamp(s.offset, 0, std::max(0, count - rows));
+  auto handle = [](const HarborMention::Member& m) { return m.username.empty() ? std::wstring() : L"@" + m.username; };
+  int content = 0;
+  for (const auto& member : m_Members[s.key])
+    content = std::max(content, Width(member.name) + (member.username.empty() ? 0 : 2 + Width(handle(member))));
+  const int width = std::clamp(content + 4, std::min(28, m_MainW - 4), std::max(8, std::min(56, m_MainW - 4)));
+  const int x = std::clamp(atX - 2, m_MainX + 2, std::max(m_MainX + 2, m_MainX + m_MainW - 2 - width));
+  const int bottom = atY - 1, top = bottom - rows - 1;
+  for (int row = top; row <= bottom; ++row)
+    Text(row, x, width, L"", Dialog);
+  Text(top, x, width, L"╭" + std::wstring(width - 2, L'─') + L"╮", DialogBorder);
+  Text(bottom, x, width, L"╰" + std::wstring(width - 2, L'─') + L"╯", DialogBorder);
+  if (s.offset > 0)
+    Text(top, x + width - 4, 1, L"↑", DialogBorder);
+  if (s.offset + rows < count)
+    Text(bottom, x + width - 4, 1, L"↓", DialogBorder);
+  for (int i = 0; i < rows; ++i)
+  {
+    const int line = top + 1 + i;
+    const auto& member = *matches[s.offset + i];
+    const bool selected = s.offset + i == s.option;
+    const int color = selected ? DialogSelected : Dialog;
+    Text(line, x, 1, L"│", DialogBorder);
+    Text(line, x + width - 1, 1, L"│", DialogBorder);
+    Text(line, x + 1, width - 2, L"", color);
+    if (selected)
+      Text(line, x + 1, 1, L"›", DialogSelectedMark, true);
+    const auto user = handle(member);
+    // The name comes first; the username takes the rest of the row, and never less than half when both are long.
+    const int userWidth =
+      user.empty() ? 0 : std::min(Width(user), std::max((width - 6) / 2, width - 6 - Width(member.name)));
+    const int room = std::max(1, width - 4 - (userWidth ? userWidth + 2 : 0));
+    Text(line, x + 2, room, Ellipsis(member.name, room), color, true);
+    if (userWidth)
+      Text(line, x + width - 2 - userWidth, userWidth, Ellipsis(user, userWidth), selected ? SelectedMuted : DialogMuted);
+  }
+}
 void
 Harbor::PressButton(const std::string& key, const std::string& id, size_t row, size_t column)
 {
@@ -5233,7 +5448,7 @@ Harbor::KeyPress(wint_t k)
     if (k == 27)
       return;
   }
-  if (ButtonKey(k))
+  if (MentionKey(k) || ButtonKey(k))
     return;
   if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
   {
@@ -5615,7 +5830,8 @@ Harbor::ReadInput()
   const uint64_t requests = m_Requests;
   const std::string menu = m_Menu;
   const auto filter = m_Filter;
-  const int option = m_Option;
+  const int option = m_Option, mentionOption = m_Mention.option;
+  const bool mentionOpen = m_Mention.open;
   const bool browse = m_Browse, selection = m_HasSelection;
   std::wstring draft;
   size_t cursor = 0, images = 0, order = 0, messages = 0;
@@ -5653,7 +5869,8 @@ Harbor::ReadInput()
   else if (moved)
     c->undoTyping = false;
   // Picker typing and selection change only the dialog drawn over the history.
-  const bool dialog = !m_Menu.empty() && (m_Filter != filter || m_Option != option);
+  const bool dialog = (!m_Menu.empty() && (m_Filter != filter || m_Option != option)) ||
+                      m_Mention.option != mentionOption || m_Mention.open != mentionOpen;
   const bool composerOnly = (edited || moved || dialog) && event.kind != 4 && m_Requests == requests && m_Menu == menu &&
     m_Browse == browse && m_HasSelection == selection && c->draftImages.size() == images && c->order.size() == order &&
     c->messages.size() == messages && c->selected == selected && c->reply == reply && c->editing == editing &&

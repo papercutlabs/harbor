@@ -1076,6 +1076,7 @@ void ShowHelp()
     "  -k         inspect terminal key sequences\n"
     "  Ctrl+Q     quit\n\n"
     "Type to compose. Enter sends; Shift+Enter inserts a newline.\n"
+    "In a group, @ or Ctrl+P suggests members to mention; Tab or Enter inserts one.\n"
     "Esc browses messages. Arrows select; Enter opens actions.\n"
     "Option+K (Esc k) or Ctrl+K finds chats. / opens commands from an empty composer.\n"
     "Ctrl+G jumps to latest messages; Ctrl+R refreshes the conversation.\n"
@@ -1228,7 +1229,8 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
     return 1;
   }
   HarborTrace::Event("window.ready", {{"slot", std::to_string(slot)}, {"profiles", std::to_string(attachment.profiles.size())}});
-  auto connection = std::make_shared<HarborSession::Connection>(attachment.fd, attachment.pending, attachment.connectionId);
+  auto connection = std::make_shared<HarborSession::Connection>(attachment.fd, attachment.pending, attachment.connectionId,
+                                                                 attachment.version);
   std::shared_ptr<Ui> ui = std::make_shared<Ui>();
   ui->SetPicker(p_Picker);
   ui->SetSession(slot, [connection] { connection->Lent(); }, attachment.generation);

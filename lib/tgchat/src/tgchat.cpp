@@ -280,6 +280,7 @@ private:
   std::map<int64_t, std::set<int64_t>> m_UnreadInboxMessages;
   std::map<int64_t, std::set<int64_t>> m_UnreadOutboxMessages;
   std::map<int64_t, ContactInfo> m_ContactInfos;
+  std::map<int64_t, std::string> m_Usernames; // first active username, for mention suggestions
   std::map<int64_t, ChatType> m_ChatTypes;
   int64_t m_CurrentChat = 0;
   std::map<uint32_t, int64_t> m_ViewChats; // view -> its current chat
@@ -1994,6 +1995,15 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           std::static_pointer_cast<GetGroupMembersRequest>(p_RequestMessage);
 
         int64_t chatId = ChatNumber(getGroupMembersRequest->chatId);
+        if (!IsGroup(chatId))
+        {
+          // A private chat has no members to mention: answer at once with none.
+          auto none = std::make_shared<NewGroupMembersNotify>(m_ProfileId);
+          none->requestId = getGroupMembersRequest->requestId;
+          none->chatId = getGroupMembersRequest->chatId;
+          CallMessageHandler(none);
+          break;
+        }
 
         auto search = td::td_api::make_object<td::td_api::searchChatMembers>(
           chatId, "" /*query*/, 200 /*limit*/, nullptr /*filter*/);
@@ -2005,6 +2015,7 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
 
           auto chatMembers = td::move_tl_object_as<td::td_api::chatMembers>(object);
           auto notify = std::make_shared<NewGroupMembersNotify>(m_ProfileId);
+          notify->requestId = getGroupMembersRequest->requestId;
           notify->chatId = getGroupMembersRequest->chatId;
 
           for (auto& member : chatMembers->members_)
@@ -2016,6 +2027,10 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
               ContactInfo ci;
               ci.id = StrUtil::NumToHex(senderUser->user_id_);
               ci.name = GetContactName(senderUser->user_id_);
+              ci.isSelf = IsSelf(senderUser->user_id_);
+              auto username = m_Usernames.find(senderUser->user_id_);
+              if (username != m_Usernames.end())
+                notify->usernames[ci.id] = username->second;
               notify->contactInfos.push_back(ci);
             }
           }
@@ -2213,6 +2228,10 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     contactInfo.phone = user->phone_number_;
     contactInfo.isSelf = IsSelf(contactId);
     m_ContactInfos[contactId] = contactInfo;
+    if (user->usernames_ && !user->usernames_->active_usernames_.empty())
+      m_Usernames[contactId] = user->usernames_->active_usernames_.front();
+    else
+      m_Usernames.erase(contactId);
 
     std::shared_ptr<NewContactsNotify> newContactsNotify =
       std::make_shared<NewContactsNotify>(m_ProfileId);
