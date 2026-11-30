@@ -1,7 +1,7 @@
 """Exact existing native UI routing, shared drafts, and actual Office warm return."""
 from native_smoke import Terminal
 from pathlib import Path
-import hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 
 exe=os.environ['HARBOR_EXECUTABLE']
 with tempfile.TemporaryDirectory(prefix='hc-',dir='/tmp') as directory:
@@ -63,9 +63,9 @@ with tempfile.TemporaryDirectory(prefix='hc-',dir='/tmp') as directory:
             first.expect('Doug private draft')
             warm_pid=None
             for key,label in [('q','Quota'),('e','Everything')]:
-                first.send(b'\x0f');first.expect('Desk · '+label);first.send(key)
+                first.send(b'\x0f');first.expect(label);first.send(key)
                 first.expect('QUOTA' if key=='q' else 'Sessions',timeout=12)
-                first.pump(.4);assert 'Desk · '+label not in first.text
+                first.pump(.4);assert not re.search('│[ ›]'+label, first.text)
                 children=[row.split(None,2) for row in subprocess.check_output(['/bin/ps','-eo','pid=,ppid=,args='],text=True).splitlines() if ' desk --view ' in row]
                 children=[int(row[0]) for row in children if int(row[1])==first.pid]
                 assert len(children)==1,children
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='hc-',dir='/tmp') as directory:
                 assert request()[0]==0;first.expect('Doug private draft')
             first.close();windows.remove(first)
             first=Terminal(cols=110,config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='DESK-LEFT',HARBOR_DESK_WARM='0'));windows.append(first)
-            first.send(b'\x0f');first.expect('Desk · Quota');first.send('q');first.expect('QUOTA',timeout=12);first.pump(.4)
+            first.send(b'\x0f');first.expect('Quota');first.send('q');first.expect('QUOTA',timeout=12);first.pump(.4)
             result=request();assert result[0]!=0 and 'legacy Desk view' in result[2],result
             first.send(b'\x1b');first.expect('Doug private draft');assert second.text==before
             print('PASS actual Office legacy view refuses addressed navigation until ordinary return',flush=True)

@@ -58,7 +58,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-keys-') as directory:
             old = recorded()
             t.send(opener); t.expect('│ Commands'); t.send(key); t.expect('COMMAND CHILD')
             assert recorded() == old + [[label, literal]], recorded()
-            t.send(b'\r'); t.expect('Back from Desk'); t.expect('literal e q')
+            t.send(b'\r'); t.expect_gone('COMMAND CHILD'); t.expect('literal e q'); t.pump(.4)
+            assert 'Desk' not in t.text, t.text  # a clean return says nothing (PCL-1930)
             assert t.pid == pid and state(t) == before
         # Direct destinations go through the actual decoder and exact existing argv handoff.
         for wire, label in [(b'\x18', 'Everything'), (b'\x1b[120;5u', 'Everything'),
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-keys-') as directory:
             old = recorded()
             t.send(wire); t.expect('COMMAND CHILD')
             assert recorded() == old + [[label, literal]], recorded()
-            t.send(b'\r'); t.expect('Back from Desk')
+            t.send(b'\r'); t.expect_gone('COMMAND CHILD')
             assert state(t) == before and t.pid == pid
         # Ctrl+K still opens the same picker and restores this conversation's exact draft/caret.
         t.send(b'\x0b'); t.expect('Find a conversation'); t.send('Marina'); t.send(b'\r')
@@ -77,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-keys-') as directory:
         t.send(b'\x1b'); t.send(b'\x1b[A')
         reading = state(t)
         t.send(b'\x0f'); t.send(b'q'); t.expect('COMMAND CHILD'); t.send(b'\r')
-        t.expect('Back from Desk')
+        t.expect_gone('COMMAND CHILD')
         assert state(t) == reading and t.pid == pid
         # Picker letters remain filter text rather than launching either command.
         old = recorded()

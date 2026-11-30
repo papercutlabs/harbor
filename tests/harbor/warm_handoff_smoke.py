@@ -43,13 +43,13 @@ while True:
         t.pump(2.2)
         return (Path(t.config)/'harbor-state').read_text()
     def enter(label):
-        t.send(b'\x0f');t.expect('Desk · '+label);t.click_text('Desk · '+label)
+        t.send(b'\x0f');t.expect(label);t.click_text(label)
     try:
         pid=t.pid;t.picker('Marina');t.send('draft / e q');t.send(b'\x1b[D');before=state()
         raw_at=len(t.raw)
         for n,label in enumerate(['Everything','Quota','Everything'],1):
             t.send(b'\x18' if label=='Everything' else b'\x02');t.expect('VISIT '+str(n));assert 'draft / e q' not in t.text
-            t.resize(60+n,25+n);t.send(b'only-desk\x1b');t.expect('Back from Desk');t.resize(72,38)
+            t.resize(60+n,25+n);t.send(b'only-desk\x1b');t.expect_gone('VISIT '+str(n));t.resize(72,38)
             assert state()==before
         records=calls.read_text().splitlines();hosts={row.split()[0] for row in records if not row.startswith('KEYS')}
         assert len(hosts)==1,records
@@ -57,17 +57,17 @@ while True:
         assert b'\x1b[?1049l' not in t.raw[raw_at:] and b'\x1b[?1049h' not in t.raw[raw_at:],'alternate screen switched'
         # Reply/edit state belongs to the same live conversation, including the draft behind an edit.
         t.click_text('The boats are just starting',button=2);t.expect('Message actions');t.click_text('Reply');t.expect('Replying');reply=state()
-        enter('Everything');t.expect('VISIT 4');t.send(b'\x1b');t.expect('Back from Desk');assert state()==reply
+        enter('Everything');t.expect('VISIT 4');t.send(b'\x1b');t.expect_gone('VISIT 4');assert state()==reply
         t.send(b'\x1b');t.message_tool('Keeping this one','Edit message');t.expect('Editing your message')
         t.send(b'\x15');t.send('Unfinished warm edit');editing=state()
-        enter('Quota');t.expect('VISIT 5');t.send(b'\x1b');t.expect('Back from Desk');assert state()==editing
+        enter('Quota');t.expect('VISIT 5');t.send(b'\x1b');t.expect_gone('VISIT 5');assert state()==editing
         t.send(b'\x1b');t.expect('draft / e q')
         # The real Harbor reader and reading position survive a second set of transfers.
         t.send(b'\x1b');t.send(b'\x1b[A');reading=state()
-        enter('Quota');t.expect('VISIT 6');t.send(b'\x03');t.expect('Back from Desk');assert state()==reading
+        enter('Quota');t.expect('VISIT 6');t.send(b'\x03');t.expect_gone('VISIT 6');assert state()==reading
         for label in ['Malformed','Death']:
-            enter(label);t.expect('Desk ended unexpectedly');assert state()==reading
-        enter('Focus status');t.expect('VISIT 1');t.send(b'\x1b');t.expect('Back from Desk');assert state()==reading
+            enter(label);t.expect('The command ended unexpectedly');assert state()==reading
+        enter('Focus status');t.expect('VISIT 1');t.send(b'\x1b');t.expect_gone('VISIT 1');assert state()==reading
         assert t.pid==pid
         t.send(b'\x1b');t.send('!');t.expect('!')
         print('PASS direct Ctrl+X/B warm child reused; alternate screen, draft/cursor/reading, resize, Ctrl+C, late reply and exact child death')

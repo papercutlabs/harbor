@@ -134,6 +134,11 @@ class Terminal:
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
         assert text in self.text, f'Missing {text!r}:\n{self.text}'
+    def expect_gone(self, text, timeout=3):
+        # A command's screen gives way to Harbor's own on return; nothing announces it.
+        end=time.monotonic()+timeout
+        while text in self.text and time.monotonic()<end: self.pump(.1)
+        assert text not in self.text, f'Still showing {text!r}:\n{self.text}'
     def clear_draft(self, lines=1):
         # Clear independently of display-row wrapping and the line-delete behavior under test.
         self.send(b'\x05')

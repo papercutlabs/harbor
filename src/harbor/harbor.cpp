@@ -3467,7 +3467,7 @@ Harbor::About()
   m_Options = {
     { "Harbor", HarborUpdate::Version(), [this] { CloseMenu(); } },
     { "Harbor revision", SysUtil::GetBuildGitSha(), [this] { CloseMenu(); } },
-    { "Serving Desk revision", revision, [this] { CloseMenu(); } }
+    { "Commands revision", revision, [this] { CloseMenu(); } }
   };
   m_Dirty = true;
 }
@@ -3503,12 +3503,13 @@ Harbor::DeskOptions(bool help)
     if ((fields[0] == "Desk keys…") != help) continue;
     std::vector<std::string> argv(fields.begin() + 2, fields.end());
     const std::string shortcut = fields[0] == "Everything" ? "Ctrl+X · e · " : fields[0] == "Quota" ? "Ctrl+B · q · " : fields[0] == "Focus" ? "f · " : "";
-    options.push_back({ "Desk · " + fields[0], shortcut + fields[1], [this, argv, label = fields[0]]
+    // The commands file names each entry; Harbor shows the name as written, with no prefix.
+    options.push_back({ fields[0], shortcut + fields[1], [this, argv, label = fields[0]]
                         {
                           CloseMenu();
                           if (DeskHandoff(argv) && label == "Focus")
                             for (const auto& option : DeskOptions())
-                              if (option.label == "Desk · Focus")
+                              if (option.label == "Focus")
                                 Notify(option.hint);
                         } });
   }
@@ -3630,7 +3631,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
     restore();
     m_InDeskView = false;
     if (m_ControlPending) { BeginUiRoute(); return false; }
-    Notify(prepared == HarborDeskHost::Prepared::Cancelled ? "Desk opening cancelled · draft kept" : "Desk could not prepare · " + (m_DeskHost.Diagnostics().empty() ? m_DeskHost.Error() : "see <config>/" + m_DeskHost.DiagnosticName()));
+    Notify(prepared == HarborDeskHost::Prepared::Cancelled ? "Command cancelled · draft kept" : "The command could not prepare · " + (m_DeskHost.Diagnostics().empty() ? m_DeskHost.Error() : "see <config>/" + m_DeskHost.DiagnosticName()));
     return false;
   }
   SaveState();
@@ -3661,7 +3662,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
   clearok(stdscr, TRUE); m_Dirty = true; m_MouseDown = false; m_Title.clear(); // Desk may have retitled the terminal
   m_InDeskView = false;
   if (m_ControlPending) BeginUiRoute();
-  else Notify(ok ? "Back from Desk" : "Desk ended unexpectedly · see <config>/" + m_DeskHost.DiagnosticName());
+  else if (!ok) Notify("The command ended unexpectedly · see <config>/" + m_DeskHost.DiagnosticName());
   return ok;
 }
 bool
@@ -3724,20 +3725,18 @@ Harbor::DeskHandoff(const std::vector<std::string>& argv)
   // A failed Desk child's own error text is still on screen; keep it readable until a key, then repaint.
   // A signal (Ctrl+C) or an ordinary exit returns at once. Ctrl+C during the pause is still ignored here.
   if (spawned != 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0))
-    DeskFailurePause(spawned != 0 ? "Desk could not start: " + std::string(strerror(spawned))
-                                  : "Desk exited " + std::to_string(WEXITSTATUS(status)));
+    DeskFailurePause(spawned != 0 ? "The command could not start: " + std::string(strerror(spawned))
+                                  : "The command exited " + std::to_string(WEXITSTATUS(status)));
   sigaction(SIGINT, &oldInt, nullptr);
   sigaction(SIGQUIT, &oldQuit, nullptr);
   sigaction(SIGTSTP, &oldTstp, nullptr);
   ResumeTerminal();
   if (spawned != 0)
-    Notify("Desk could not start: " + std::string(strerror(spawned)));
+    Notify("The command could not start: " + std::string(strerror(spawned)));
   else if (WIFSIGNALED(status))
-    Notify("Desk interrupted (signal " + std::to_string(WTERMSIG(status)) + ") · draft kept");
+    Notify("The command was interrupted (signal " + std::to_string(WTERMSIG(status)) + ") · draft kept");
   else if (WEXITSTATUS(status) != 0)
-    Notify("Desk exited " + std::to_string(WEXITSTATUS(status)) + " · draft kept");
-  else
-    Notify("Back from Desk");
+    Notify("The command exited " + std::to_string(WEXITSTATUS(status)) + " · draft kept");
   m_Title.clear(); // the Desk view may have retitled this terminal
   return spawned == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
@@ -5620,7 +5619,7 @@ Harbor::KeyPress(wint_t k)
     {
       if (m_Menu == "commands" && (k == 'e' || k == 'q' || k == 'f'))
       {
-        const std::string label = k == 'e' ? "Desk · Everything" : k == 'q' ? "Desk · Quota" : "Desk · Focus";
+        const std::string label = k == 'e' ? "Everything" : k == 'q' ? "Quota" : "Focus";
         for (size_t i = 0; i < m_Options.size(); ++i)
           if (m_Options[i].label == label)
           {
@@ -5673,14 +5672,14 @@ Harbor::KeyPress(wint_t k)
   // Direct Desk views reuse the same handoff as Commands. ChatPicker/Ctrl+K remains independent.
   if ((k == 24 || k == 2) && m_Menu.empty())
   {
-    const std::string label = k == 24 ? "Desk · Everything" : "Desk · Quota";
+    const std::string label = k == 24 ? "Everything" : "Quota";
     for (const auto& option : DeskOptions())
       if (option.label == label)
       {
         option.run();
         return;
       }
-    Notify(k == 24 ? "Everything is unavailable. Start Office Desk to enable it." : "Quota is unavailable. Start Office Desk to enable it.");
+    Notify(k == 24 ? "Everything is unavailable: the commands file does not list it." : "Quota is unavailable: the commands file does not list it.");
     return;
   }
   // Ctrl+/ and Ctrl+O open Commands from any draft without changing it; plain / is always literal.

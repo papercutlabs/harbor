@@ -3,7 +3,7 @@
 Offline only: `harbor --demo -d <fresh dir>` with a fictional Desk child. Like the other PTY checks, pyte strips
 Kitty graphics, so this proves menu, key, mode and state handling, not graphics or cmux behaviour.
 """
-import os, stat, sys, tempfile
+import os, re, stat, sys, tempfile
 from pathlib import Path
 from native_smoke import Terminal
 
@@ -54,7 +54,7 @@ def draft_saved(t, text):
     return any(not r.startswith('active ') and r.split(' ')[1].lower() == text.encode().hex() for r in state(t))
 
 def run(t, label):
-    t.send(b'\x0f'); t.expect('Desk · ' + label); t.click_text('Desk · ' + label)  # mouse press, then its release
+    t.send(b'\x0f'); t.expect(label); t.click_text(label)  # mouse press, then its release
 
 def held(t):
     """The failure pause outlasts the trailing release of the click that chose the entry and a late mouse report: only a
@@ -71,23 +71,23 @@ try:
     pid = t.pid
     t.picker('Marina')
     # Empty composer: Option-/ opens Commands with the Desk section; Esc leaves the draft empty.
-    t.send(b'\x1b/'); t.expect('Desk · Quota'); t.send(b'\x1b')
+    t.send(b'\x1b/'); t.expect('Quota'); t.send(b'\x1b')
     # Nonempty draft: /, e and q are literal; Ctrl+O opens the same menu without touching the draft.
     t.send('a/b e q /x'); t.expect('a/b e q /x')
-    t.send(b'\x0f'); t.expect('Desk · Quota')
+    t.send(b'\x0f'); t.expect('Quota')
     assert draft_saved(t, 'a/b e q /x'), state(t, 0)  # the draft sits under the menu overlay; its saved bytes are exact
     t.send(b'\x1b'); t.expect('a/b e q /x')
-    t.send(b'\x1b[111;5u'); t.expect('Desk · Quota'); t.send(b'\x1b')  # CSI-u Ctrl+O, as cmux/Ghostty send it
+    t.send(b'\x1b[111;5u'); t.expect('Quota'); t.send(b'\x1b')  # CSI-u Ctrl+O, as cmux/Ghostty send it
     before = state(t)
     # Use the keyboard here so the cooked child receives only the tested line, without a late mouse release.
-    t.send(b'\x0f'); t.expect('Desk · Quota'); t.send(b'\r'); t.expect('DESK CHILD')
+    t.send(b'\x0f'); t.expect('Quota'); t.send(b'\r'); t.expect('DESK CHILD')
     assert state(t, 0) == before  # saved at handoff
     assert 'COOKED=1' in t.text, t.text
     assert repr([literal]) in t.text, t.text  # argv element arrives whole; no shell ran
     assert not (work/'PWNED').exists() and not (Path(t.config).parent/'PWNED').exists()
     t.resize(100, 38); t.expect('Press Enter')
     # Harbor's input reader is stopped while the child runs: every typed byte reaches the child, none the draft.
-    t.send(b'deskline\r'); t.expect('Back from Desk')
+    t.send(b'deskline\r'); t.expect_gone('Press Enter')
     # The child output is transient: validate retained terminal bytes after Harbor has repainted.
     assert b"GOT='deskline\\n'" in t.raw, [line for line in bytes(t.raw).splitlines() if b"GOT=" in line]
     t.resize(56, 38); t.expect('a/b e q /x')
@@ -96,11 +96,11 @@ try:
     assert kept(state(t)) == kept(before)  # a narrower width re-wraps only the scroll offset of a following view
     t.resize(56, 38); t.expect('a/b e q /x')
     run(t, 'Broken'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
-    assert 'DESK CHILD' in t.text and 'Desk exited 3' in t.text, t.text  # the child's own output is still readable
-    t.send('z'); t.expect('Desk exited 3 · draft kept'); t.expect('a/b e q /x')
+    assert 'DESK CHILD' in t.text and 'The command exited 3' in t.text, t.text  # the child's own output is still readable
+    t.send('z'); t.expect('The command exited 3 · draft kept'); t.expect('a/b e q /x')
     run(t, 'Nonblock'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
-    t.send('z'); t.expect('Desk exited 4 · draft kept'); t.expect('a/b e q /x')
-    run(t, 'Stuck'); t.expect('WAITING'); t.send(b'\x03'); t.expect('Desk interrupted (signal 2)'); t.expect('a/b e q /x')
+    t.send('z'); t.expect('The command exited 4 · draft kept'); t.expect('a/b e q /x')
+    run(t, 'Stuck'); t.expect('WAITING'); t.send(b'\x03'); t.expect('The command was interrupted (signal 2)'); t.expect('a/b e q /x')
     assert 'press any key' not in t.text, t.text  # Ctrl+C returns at once
     run(t, 'Missing'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t); t.send('z'); t.expect('a/b e q /x'); assert 'press any key to return to Harbor' not in ' '.join(t.text.split()), t.text
     assert state(t) == before and t.pid == pid
@@ -120,8 +120,8 @@ try:
     installed = home/'.office/desk/harbor-desk-commands'
     installed.parent.mkdir(parents=True)
     installed.write_text(commands.read_text())
-    t.send(b'\x0f'); t.expect('Desk · Quota'); t.send(b'\r'); t.expect('DESK CHILD')
-    t.send(b'\r'); t.expect('Back from Desk'); t.expect('standalone draft')
+    t.send(b'\x0f'); t.expect('Quota'); t.send(b'\r'); t.expect('DESK CHILD')
+    t.send(b'\r'); t.expect_gone('DESK CHILD'); t.expect('standalone draft')
     print('PASS standalone Harbor discovers installed Desk commands on menu open and preserves its draft')
 finally:
     t.close()
@@ -131,7 +131,7 @@ other = work/'explicit-commands'
 other.write_text('\t'.join(['Custom', 'Explicit host', py, str(child), 'ok']) + '\n')
 t = Terminal(cols=56, rows=38, extra_env={'HOME': str(home), 'HARBOR_DESK_COMMANDS': str(other)})
 try:
-    t.send(b'\x0f'); t.expect('Desk · Custom'); assert 'Desk · Quota' not in t.text, t.text
+    t.send(b'\x0f'); t.expect('Custom'); assert not re.search(r'│[ ›]Quota', t.text), t.text
     other.unlink()
     t.send(b'\x1b'); t.send(b'\x0f'); t.expect('Quit Harbor'); assert 'Desk ·' not in t.text, t.text
     print('PASS explicit Desk commands take precedence and never fall back when their file is absent')
@@ -222,8 +222,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         a.expect('draft / e q'); header(a, rows)
         assert state(a) == before, 'resize changed draft/cursor/reading position'
         for key, label in [('e','Everything'), ('q','Quota')]:
-            a.send(b'\x0f'); a.expect('Desk · ' + label); header(a, rows)
-            a.send(key); a.expect('INLINE CHILD ' + label); a.send(b'\r'); a.expect('Back from Desk')
+            a.send(b'\x0f'); a.expect(label); header(a, rows)
+            a.send(key); a.expect('INLINE CHILD ' + label); a.send(b'\r'); a.expect_gone('INLINE CHILD ' + label)
             header(a, rows); a.expect('draft / e q')
             assert state(a) == before, label + ' return changed saved state'
         a.send('X'); a.expect('draft / e Xq')  # exact nonempty draft cursor survived both handoffs
