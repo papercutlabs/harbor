@@ -50,7 +50,7 @@ public:
   const std::string& PlayingPath() const { return m_PlayingPath; }
   double Position() const;
   std::string Error() const { return m_Error; }
-  enum class Viewer { Default, Preview, QuickLook };
+  enum class Viewer { Default, Preview, QuickLook, Finder }; // Finder selects the file in its folder
   bool Open(const std::string& path, Viewer viewer = Viewer::Default);
   std::string PasteboardImage();
   bool CopyText(const std::string&);

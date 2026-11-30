@@ -101,16 +101,23 @@ for cols in (42, 110):
         assert len(opened_urls()) == count
         assert 'draft stays' in t.text
         assert 'attachment-download action=2' in requests.read_text(), requests.read_text()
-        assert 'click to save' in t.text
+        t.expect('Show in Finder')
         assert (config / 'app.conf').read_bytes() == original_config
         assert (config / 'app.conf').stat().st_mtime_ns == original_mtime
-        t.click_text('new-shelf.md'); t.expect('Saved to ')
-        assert (downloads / 'new-shelf_2.md').read_bytes() == expected
+        # Once saved, a click shows that copy in Finder instead of saving another.
+        t.click_text('new-shelf.md'); expect_opened(count, [str(downloads / 'new-shelf_1.md')])
+        assert not (downloads / 'new-shelf_2.md').exists()
+        count += 1
+        # A copy deleted while Harbor was in the background: on return the row saves again.
+        (downloads / 'new-shelf_1.md').unlink(); t.send(b'\x1b[O'); t.send(b'\x1b[I')
+        t.expect('click to save')
+        t.click_text('new-shelf.md'); t.expect('Show in Finder')
+        assert (downloads / 'new-shelf_1.md').read_bytes() == expected
         assert len(opened_urls()) == count
         # Dragging on the file row must not save or open.
         x,y = point(t, 'new-shelf.md')
         mouse(t,(x,y),'down'); mouse(t,(x+3,y),'drag'); mouse(t,(x+3,y),'up')
-        assert not (downloads / 'new-shelf_3.md').exists()
+        assert not (downloads / 'new-shelf_2.md').exists()
         assert len(opened_urls()) == count
         if cols == 110:
             # Keep the established keyboard/action flow for deliberately opening a file.
@@ -126,4 +133,4 @@ for cols in (42, 110):
     finally:
         t.close()
 os.close(event_descriptor)
-print('PASS message clicks: wrapped native links, spaces, wide/combining glyphs, spoilers, URL refusal, drag, download, collision, explicit open')
+print('PASS message clicks: wrapped native links, spaces, wide/combining glyphs, spoilers, URL refusal, drag, download, collision, show in Finder, deleted copy saves again, explicit open')

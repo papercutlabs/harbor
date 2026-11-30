@@ -33,6 +33,8 @@ struct DuetMessage
   const char* sender;
   const char* text;
   const char* reaction = nullptr; // reactions, space-separated, each with a count of 1
+  const char* file = nullptr;     // an attachment: a fixture file name, already downloaded
+  const char* mime = nullptr;
 };
 struct DuetChat
 {
@@ -86,6 +88,7 @@ DuetChats()
     { pcL, 2, "Papercut Labs", "Lead A", 130, {
       { "leo", "The workspace checks are done. The newer build kept the draft during the switch." },
       { "self", "Attach the observation so the other device can be checked against it." },
+      { "leo", "Here it is.", nullptr, "switch-observation.md", "text/markdown" },
     } },
     { pcL, 3, "Papercut Labs", "Lead B", 980, {
       { "asha", "The two panes can take different assignments now." },
@@ -183,7 +186,7 @@ HarborDemo::Seed()
         for (size_t i = 0; i < chat.messages.size(); ++i)
         {
           const auto& message = chat.messages[i];
-          add(id, message.sender, message.text, 0);
+          add(id, message.sender, message.text, 0, message.file ? message.file : "", message.mime ? message.mime : "");
           std::istringstream emoji(message.reaction ? message.reaction : "");
           for (std::string one; emoji >> one;)
             m_Messages[id].back().reactions.emojiCounts[one] = 1;

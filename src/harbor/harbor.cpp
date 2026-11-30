@@ -315,6 +315,14 @@ Expand(std::string p)
   }
   return p;
 }
+// A path under the home folder as the reader writes it: ~/Downloads/x.pdf.
+std::string
+Tilde(const std::string& p)
+{
+  const char* h = getenv("HOME");
+  const std::string home = h && *h ? std::string(h) + "/" : "";
+  return !home.empty() && p.rfind(home, 0) == 0 ? "~/" + p.substr(home.size()) : p;
+}
 std::string
 Type(const std::string& path)
 {
@@ -927,6 +935,24 @@ Harbor::LoadState()
       catch (...) { }
       continue;
     }
+    if (line.rfind("saved ", 0) == 0)
+    {
+      std::istringstream row(line.substr(6));
+      std::string key, id, path;
+      try
+      {
+        if (row >> key)
+        {
+          // A copy moved or deleted since is forgotten; its row offers saving again.
+          auto& files = m_SavedStates[StrUtil::StrFromHex(key)].savedFiles;
+          files.clear();
+          while (row >> id >> path)
+            if (File(StrUtil::StrFromHex(path))) files[StrUtil::StrFromHex(id)] = StrUtil::StrFromHex(path);
+        }
+      }
+      catch (...) { }
+      continue;
+    }
     if (line.rfind("browse ", 0) == 0)
     {
       std::istringstream row(line.substr(7));
@@ -1015,6 +1041,7 @@ Harbor::SaveState(bool force)
     saved.recovery = c.second.recovery;
     saved.draft = c.second.draft;
     saved.draftImages = c.second.draftImages;
+    saved.savedFiles = c.second.savedFiles;
     saved.cursor = c.second.cursor;
     saved.cursorAtRowEnd = c.second.cursorAtRowEnd;
     saved.unseen = c.second.unseen;
@@ -1095,6 +1122,13 @@ Harbor::SaveState(bool force)
     {
       out << "images " << StrUtil::StrToHex(item.first);
       for (const auto& image : c.draftImages) out << ' ' << StrUtil::StrToHex(image);
+      out << '\n';
+    }
+    // Saved copies follow it too, on every save: a file in Downloads outlasts any restart.
+    if (!c.savedFiles.empty())
+    {
+      out << "saved " << StrUtil::StrToHex(item.first);
+      for (const auto& file : c.savedFiles) out << ' ' << StrUtil::StrToHex(file.first) << ' ' << StrUtil::StrToHex(file.second);
       out << '\n';
     }
     for (const auto& message : c.recovery)
@@ -1961,9 +1995,11 @@ Harbor::BuildRows()
       auto label = symbol + FileUtil::BaseName(f.filePath);
       if (f.fileStatus == FileStatusDownloading)
         label += " · downloading";
+      else if (!SavedCopy(*c, id).empty())
+        label += " · Show in Finder";
       else if (f.fileStatus != FileStatusDownloaded)
         label += " · click to download";
-      if (f.fileStatus == FileStatusDownloaded)
+      else
         label += " · click to save";
       Row attachment{ W(label), id, m.isOutgoing, false };
       attachment.attachment = true;
@@ -3789,6 +3825,15 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                             CloseMenu();
                             OpenAttachment(m_Chats[key].profile, m_Chats[key].id, id, true);
                           } });
+  // Enter on a message with a saved attachment offers the same Finder step as a click on its row.
+  if (const auto copy = message.fileInfo.empty() ? std::string() : SavedCopy(*c, id); !copy.empty())
+    m_Options.push_back({ "Show in Finder",
+                          Tilde(copy),
+                          [this, copy]
+                          {
+                            CloseMenu();
+                            ShowInFinder(copy);
+                          } });
   if (!message.fileInfo.empty() && m_Media->Playing())
   {
     const auto attachment = ProtocolUtil::FileInfoFromHex(message.fileInfo);
@@ -3865,7 +3910,8 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                                                         option.label == "Forward" ||
                                                         option.label == "Copy text" ||
                                                         option.label.rfind("Copy code", 0) == 0 ||
-                                                        option.label == "Go to replied message";
+                                                        option.label == "Go to replied message" ||
+                                                        option.label == "Show in Finder";
                                    return minimal ? !primary : primary;
                                  }),
                   m_Options.end());
@@ -5095,7 +5141,11 @@ Harbor::MessageClick(int x, int y)
   for (const auto& hit : m_Hits)
     if (hit.type == "attachment" && hit.y == y && x >= hit.x && x < hit.x + hit.w)
     {
-      SaveAttachment(c->profile, c->id, hit.value);
+      const auto copy = SavedCopy(*c, hit.value);
+      if (copy.empty())
+        SaveAttachment(c->profile, c->id, hit.value);
+      else
+        ShowInFinder(copy);
       return;
     }
   // Copy cells map terminal columns (including wide glyphs and soft wraps) to the
@@ -5168,11 +5218,14 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
   const auto name = FileUtil::BaseName(f.filePath);
   const auto type = f.fileType.empty() ? Type(f.filePath) : f.fileType;
   const bool picture = openPicture || type.rfind("image/", 0) == 0;
-  const auto saved = c.savedPictures.find(id);
-  if (picture && saved != c.savedPictures.end() && FileUtil::DirName(saved->second) == FileUtil::DirName(directory + "/file") &&
+  // A picture that opens in place opens its copy; any other save leaves its row showing the copy in Finder.
+  const auto notice = [openPicture](const std::string& copy)
+  { return "Saved to " + Tilde(copy) + (openPicture ? "" : " · click again to show in Finder"); };
+  const auto saved = c.savedFiles.find(id);
+  if (picture && saved != c.savedFiles.end() && FileUtil::DirName(saved->second) == FileUtil::DirName(directory + "/file") &&
       SameSavedPicture(f.filePath, saved->second))
   {
-    Notify("Saved to " + saved->second);
+    Notify(notice(saved->second));
     if (openPicture) OpenPicture(saved->second);
     return;
   }
@@ -5213,12 +5266,25 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
       unlink(destination.c_str());
   }
   HarborTrace::Event(ok ? "ui.attachment.saved" : "ui.attachment.save_failed");
-  Notify(ok ? "Saved to " + destination : "Could not save attachment to " + directory);
+  Notify(ok ? notice(destination) : "Could not save attachment to " + directory);
   if (ok)
   {
-    if (picture) c.savedPictures[id] = destination;
+    c.savedFiles[id] = destination;
     if (openPicture) OpenPicture(destination);
   }
+}
+std::string
+Harbor::SavedCopy(const Conversation& c, const std::string& msgId) const
+{
+  const auto saved = c.savedFiles.find(msgId);
+  return saved != c.savedFiles.end() && File(saved->second) ? saved->second : std::string();
+}
+void
+Harbor::ShowInFinder(const std::string& path)
+{
+  HarborTrace::Event("ui.attachment.show_in_finder");
+  // /usr/bin/open -R, spawned without a shell, selects the file in a Finder window.
+  Notify(m_Media->Open(path, HarborMedia::Viewer::Finder) ? "Showing " + Tilde(path) + " in Finder" : m_Media->Error());
 }
 void
 Harbor::OpenAttachment(const std::string& p, const std::string& chatId, const std::string& id, bool preview)
@@ -5973,6 +6039,14 @@ Harbor::Dispatch(HarborInputEvent& event)
     m_Dirty.value = true; // the title redraws; message rows keep their layout
     // A theme chosen while Harbor was in the background is read again on return.
     if (m_Focused) QueryTheme();
+    // A saved copy moved or deleted meanwhile, often from the Finder window Harbor opened, is forgotten:
+    // its row offers saving again.
+    if (auto* c = m_Focused ? Current() : nullptr)
+    {
+      for (auto it = c->savedFiles.begin(); it != c->savedFiles.end();)
+        if (File(it->second)) ++it;
+        else { it = c->savedFiles.erase(it); m_Dirty.rows = true; }
+    }
     if (!m_Focused) return;
   }
   if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();

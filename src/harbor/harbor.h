@@ -65,7 +65,10 @@ private:
     std::string profile, id, name;
     HarborTyping typing;
     std::map<std::string, ChatMessage> messages;
-    std::map<std::string, std::string> picturesToSave, savedPictures;
+    std::map<std::string, std::string> picturesToSave;
+    // The copy each attachment was saved to, by message. It outlives a restart, so a saved row keeps
+    // offering Show in Finder while that copy is still there.
+    std::map<std::string, std::string> savedFiles;
     std::vector<std::string> order;
     std::wstring draft;
     // Composer undo: each entry is the draft and caret before one edit. A run of typing is one entry.
@@ -363,6 +366,8 @@ private:
   bool ButtonKey(wint_t k);
   static std::vector<std::string> ButtonKeys();
   void SaveAttachment(const std::string&, const std::string&, const std::string&, bool openPicture = false);
+  std::string SavedCopy(const Conversation&, const std::string& msgId) const; // empty once moved or deleted
+  void ShowInFinder(const std::string& path);
   void OpenAttachment(const std::string&, const std::string&, const std::string&, bool preview = false);
   void OpenPicture(const std::string&, bool quickLook = false);
   void TryOpenPictures();

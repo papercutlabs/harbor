@@ -81,22 +81,24 @@ def check(mode, cached=False, failure=None):
             assert after[8]=='0' and first[5]!=after[5],after
             assert inspect(True)[9]=='conversation'
             assert 'draft stays' in t.text and 'Message actions' not in t.text
-            # A downloaded filename is still the explicit Save action.
-            t.click_text('harbor.png');t.expect('Saved to ')
-            assert len(opens())==1 and set(downloads.iterdir())=={existing,saved}
+            # Once saved, the filename shows that copy in Finder; the picture itself still opens in place.
+            t.click_text('harbor.png · Show in Finder')
+            deadline=time.monotonic()+7
+            while len(opens())<2 and time.monotonic()<deadline:t.pump(.08)
+            assert opens()[1:]==[f'{saved}|finder'] and set(downloads.iterdir())=={existing,saved},opens()
             # Clicking the same picture again produces a new Focus event.
             click_picture('harbor.png')
-            expect_open(saved,2)
+            expect_open(saved,3)
             second=inspect();assert int(second[8])>int(first[8]),second
             t.send('!');assert inspect()[8]=='0'
-            assert 'draft stays!' in t.text and len(opens())==2
+            assert 'draft stays!' in t.text and len(opens())==3
             t.send(b'\x12');t.expect('Refreshing conversation');t.pump(.2)
-            assert log().count('picture-download photo-shown')==1 and len(opens())==2,log()
+            assert log().count('picture-download photo-shown')==1 and len(opens())==3,log()
             if cached:
                 replacement=b'edited by the user'
                 saved.write_bytes(replacement)
                 click_picture('harbor.png')
-                expect_open(downloads/'harbor_2.png',3)
+                expect_open(downloads/'harbor_2.png',4)
                 assert saved.read_bytes()==replacement
             print('PREVIEW_NATIVE_SAMPLES '+json.dumps({'mode':mode,'raw':samples}),flush=True)
             print('PASS '+('cached' if cached else 'pending')+' picture click saves to Downloads and previews its exact bytes; collisions, reuse, Focus and draft preserved')
