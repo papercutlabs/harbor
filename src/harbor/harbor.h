@@ -295,7 +295,8 @@ private:
   void AppearanceChoices(const std::string&);
   void LoadAppearance();
   bool SaveAppearance();
-  int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0;
+  int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0,
+      m_SavedCommandHint = 0;
   int m_ButtonKey = 0; // the key that reaches a message's buttons: 0 Tab, 1 Ctrl+N, 2 none
   int m_ButtonEnds = 0; // 0 rounded, 1 square
   // Optional Desk entries named by HARBOR_DESK_COMMANDS, each run as an argv child on this same terminal.

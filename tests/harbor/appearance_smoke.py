@@ -30,12 +30,14 @@ with tempfile.TemporaryDirectory(prefix='harbor-appearance-') as directory:
         # Each treatment is reachable, immediately applied, and keeps the existing key binding.
         hints = ['Chat title', 'Composer divider', 'Above prompt right', 'Above prompt left',
                  'Empty prompt', 'Footer keycap', 'Contracts while typing', 'Prompt key only',
-                 'Between quota and chat']
+                 'Between quota and chat', 'Off']
         for i, label in enumerate(hints):
             choose(t, 'Commands hint', label)
             if label == 'Empty prompt':
                 assert 'Ctrl+/' not in t.text
                 t.send(b'\x15'); t.expect('Ctrl+/ Commands'); t.send('kept appearance draft')
+            elif label == 'Off':
+                assert 'Ctrl+/' not in t.text, t.text
             else: t.expect('Ctrl+/')
             assert 'kept appearance draft' in t.text
             assert f'commands {i}\n' in (config/'harbor-appearance').read_text()
@@ -58,6 +60,43 @@ with tempfile.TemporaryDirectory(prefix='harbor-appearance-') as directory:
         t.close()
         t.wait_backend_shutdown()
 print('PASS all saved appearance choices, key binding, draft preservation and reload')
+
+# A host that heads each window itself (Duet) turns the hint off for its windows only. The title line is the
+# pane label and chat name, Ctrl+/ still opens Commands, and saving another choice keeps the shared hint choice.
+with tempfile.TemporaryDirectory(prefix='harbor-appearance-host-') as directory:
+    config = Path(directory) / 'config'
+    t = Terminal(cols=70, rows=46, config_dir=config)
+    try: choose(t, 'Commands hint', 'Chat title')
+    finally:
+        t.close()
+        t.wait_backend_shutdown()
+    assert 'commands 0\n' in (config/'harbor-appearance').read_text()
+    t = Terminal(cols=70, rows=46, config_dir=config, ready='2 · ',
+                 extra_env={'HARBOR_COMMANDS_HINT': 'off', 'DUET_PANE_LABEL': '2'})
+    try:
+        t.picker('Marina')
+        assert t.screen.display[0].strip().startswith('2 · Marina'), t.screen.display[0]
+        assert 'Ctrl+/' not in t.text, t.text
+        t.send(b'\x1f'); wait(t, lambda: frame(t) is not None and frame(t)[4] == 'Commands', 'Commands from Ctrl+/')
+        t.send(b'\x1b'); closed(t)
+        settings(t); click(t, 'Settings', 'Commands hint')
+        wait(t, lambda: frame(t) is not None and frame(t)[4] == 'Appearance', 'Appearance rendered')
+        assert 'Selected' in t.screen.display[row(t, 'Off')+1]
+        t.send(b'\x1b'); closed(t)
+        choose(t, 'Quoted replies', 'Plain')
+        assert 'Ctrl+/' not in t.text, t.text
+        assert 'commands 0\n' in (config/'harbor-appearance').read_text()
+    finally:
+        t.close()
+        t.wait_backend_shutdown()
+    t = Terminal(cols=70, rows=46, config_dir=config)
+    try:
+        t.picker('Marina')
+        assert 'Ctrl+/ Commands' in t.screen.display[0], t.screen.display[0]
+    finally:
+        t.close()
+        t.wait_backend_shutdown()
+print('PASS a host turns the commands hint off for its own windows and keeps the shared choice')
 
 # Same preference reaches both incoming metadata and an actual outgoing reply.
 for appearance in ['Plain', 'Left rule', 'Shaded']:

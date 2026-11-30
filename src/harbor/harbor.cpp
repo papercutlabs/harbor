@@ -2447,6 +2447,7 @@ Harbor::Draw()
       case 6: y = m_ComposerY + 1; if (typing) hint = L"Ctrl+/"; x = m_W - Width(hint) - 3; break;
       case 7: y = m_ComposerY + 1; hint = L"Ctrl+/"; x = m_W - 9; break;
       case 8: y = stripHeight; x = m_MainX + 2; break;
+      case 9: hint.clear(); break;
     }
     // Prompt-side hints use only empty cells after the current draft, never cover typed text.
     if ((m_CommandHint == 6 || m_CommandHint == 7) && typing &&
@@ -3103,10 +3104,14 @@ Harbor::LoadAppearance()
     if (key == "quote_length" && value >= 0 && value < 2) m_QuoteLength = value;
     if (key == "messages" && value >= 0 && value < 2) m_MessageAppearance = value;
     if (key == "timestamp" && value >= 0 && value < 2) m_TimestampPosition = value;
-    if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
+    if (key == "commands" && value >= 0 && value < 10) m_SavedCommandHint = value;
     if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
     if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
   }
+  // A host that names each window's header itself (Duet) turns the hint off for its own windows only;
+  // the saved choice is kept, and saved again, for every other window of this configuration.
+  const char* hint = getenv("HARBOR_COMMANDS_HINT");
+  m_CommandHint = hint && std::string(hint) == "off" ? 9 : m_SavedCommandHint;
 }
 bool
 Harbor::SaveAppearance()
@@ -3115,7 +3120,7 @@ Harbor::SaveAppearance()
   const auto temporary = path + "." + std::to_string(getpid());
   std::ofstream out(temporary, std::ios::trunc);
   out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
-      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
+      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_SavedCommandHint
       << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\n";
   out.close();
   if (!out || rename(temporary.c_str(), path.c_str()) != 0)
@@ -3131,7 +3136,7 @@ Harbor::Settings()
   m_Filter.clear(); m_Option = 0; m_MenuOffset = 0;
   const std::vector<std::string> quotes = { "Plain", "Left rule", "Shaded" };
   const std::vector<std::string> hints = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left",
-    "Empty prompt", "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat" };
+    "Empty prompt", "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat", "Off" };
   m_Options = {
     { "Quoted replies", quotes[m_QuoteAppearance], [this] { AppearanceChoices("quote"); } },
     { "Quote length", m_QuoteLength ? "Full quote" : "Single line", [this] { AppearanceChoices("quote_length"); } },
@@ -3159,7 +3164,7 @@ Harbor::AppearanceChoices(const std::string& field)
   if (field == "commands")
   {
     labels = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left", "Empty prompt",
-      "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat" };
+      "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat", "Off" };
     selected = m_CommandHint;
   }
   for (size_t i = 0; i < labels.size(); ++i)
@@ -3168,7 +3173,7 @@ Harbor::AppearanceChoices(const std::string& field)
       if (field == "quote_length") m_QuoteLength = i;
       if (field == "messages") m_MessageAppearance = i;
       if (field == "timestamp") m_TimestampPosition = i;
-      if (field == "commands") m_CommandHint = i;
+      if (field == "commands") m_CommandHint = m_SavedCommandHint = i;
       if (field == "buttons") m_ButtonKey = i;
       if (field == "button_ends") m_ButtonEnds = i;
       SaveAppearance(); CloseMenu();
