@@ -1620,6 +1620,9 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       const auto save = c.picturesToSave.find(n->msgId);
       const bool savePicture = save != c.picturesToSave.end() && save->second == file.fileId;
       if (savePicture) c.picturesToSave.erase(save);
+      const auto pending = c.filesToSave.find(n->msgId);
+      const bool saveFile = pending != c.filesToSave.end() && pending->second == file.fileId;
+      if (saveFile) c.filesToSave.erase(pending);
       auto it = c.messages.find(n->msgId);
       if (it != c.messages.end() && !it->second.isDeleted)
       {
@@ -1650,6 +1653,14 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
             Notify("Could not download the picture");
         }
         else if (n->downloadFileAction == DownloadFileActionSave)
+        {
+          if (ready)
+            SaveAttachment(p, n->chatId, n->msgId);
+          else
+            Notify("Could not download the attachment");
+        }
+        // A row clicked during a download Harbor started for another reason saves now, with no second click.
+        if (saveFile && !savePicture && n->downloadFileAction != DownloadFileActionSave)
         {
           if (ready)
             SaveAttachment(p, n->chatId, n->msgId);
@@ -5180,6 +5191,8 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
       c.picturesToSave[id] = f.fileId;
     if (f.fileStatus == FileStatusDownloading)
     {
+      // The download under way, such as an inline picture's or video's, saves the file when it finishes.
+      if (!openPicture) c.filesToSave[id] = f.fileId;
       Notify(openPicture ? "Saving and opening picture when download completes…" : "Attachment is downloading…");
       return;
     }

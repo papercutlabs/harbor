@@ -7,7 +7,7 @@ from native_smoke import ROOT, Terminal
 from pathlib import Path
 import json, os, subprocess, tempfile, time
 
-def check(mode, cached=False, failure=None):
+def check(mode, cached=False, failure=None, row=False):
     with tempfile.TemporaryDirectory(prefix='harbor-picture-', dir='/tmp') as directory:
         root=Path(directory);home=root/'home';home.mkdir();config=root/'config';config.mkdir()
         downloads=(home/'Downloads' if cached else root/'custom-downloads');downloads.mkdir()
@@ -54,6 +54,16 @@ def check(mode, cached=False, failure=None):
             # A history refresh may replay stale remote metadata during the local transfer.
             t.send(b'\x12');t.expect('Refreshing conversation')
             before_open=inspect();assert before_open[8]=='0'
+            if row:
+                # A click on the filename row during the inline download saves the file once that
+                # download finishes, with no second click, and opens nothing.
+                t.click_text('[Photo] · downloading');t.expect('Attachment is downloading')
+                t.expect('harbor.png · Show in Finder',timeout=8)
+                assert saved.read_bytes()==image and set(downloads.iterdir())=={existing,saved} and not opens(),opens()
+                assert log().count('picture-download photo-shown')==1,log()
+                t.expect('draft stays')
+                print('PASS a filename click during the inline download saves once it finishes, without a second click or an open')
+                return
             if cached:
                 t.expect('harbor.png',timeout=8)
                 assert not opens() and list(downloads.iterdir())==[existing]
@@ -108,6 +118,7 @@ def check(mode, cached=False, failure=None):
             t.wait_backend_shutdown()
 
 check("1")
+check("1", row=True)
 check("legacy", cached=True)
 check("1", cached=True, failure="save")
 check("legacy", failure="transfer")

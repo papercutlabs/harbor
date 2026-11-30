@@ -66,6 +66,8 @@ private:
     HarborTyping typing;
     std::map<std::string, ChatMessage> messages;
     std::map<std::string, std::string> picturesToSave;
+    // A file row clicked while a download Harbor started for another reason runs: saved when it finishes.
+    std::map<std::string, std::string> filesToSave;
     // The copy each attachment was saved to, by message. It outlives a restart, so a saved row keeps
     // offering Show in Finder while that copy is still there.
     std::map<std::string, std::string> savedFiles;
