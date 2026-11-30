@@ -218,7 +218,7 @@ private:
   struct MentionInfo
   {
     size_t bytePos;          // byte offset of displayName in processed text
-    std::string displayName; // name shown in text (first word only for Telegram)
+    std::string displayName; // whole name shown in text, spaces included
     std::string userId;
   };
   std::string PreprocessMentionText(const std::string& p_Text,
@@ -3405,19 +3405,12 @@ std::string TgChat::Impl::PreprocessMentionText(const std::string& p_Text,
       }
       if (it != p_Mentions.end())
       {
-        // Telegram does not support spaces in mention display names,
-        // so truncate to first word
-        std::string displayName = name;
-        size_t spacePos = name.find(' ');
-        if (spacePos != std::string::npos)
-        {
-          displayName = name.substr(0, spacePos);
-        }
-
+        // The whole name is the mention's visible text: a mention-name
+        // entity may span spaces, so @[Amelia Tan] arrives as "Amelia Tan"
         MentionPos mp;
         mp.patternStart = atPos;
         mp.patternEnd = fullEnd;
-        mp.displayName = displayName;
+        mp.displayName = name;
         mp.userId = it->second;
         positions.push_back(mp);
         pos = fullEnd;
