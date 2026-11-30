@@ -3305,8 +3305,10 @@ Harbor::Settings()
     { "Button key", ButtonKeys()[m_ButtonKey], [this] { AppearanceChoices("buttons"); } },
     { "Button ends", m_ButtonEnds ? "Square" : "Rounded", [this] { AppearanceChoices("button_ends"); } },
     { "Mention key", MentionKeys()[m_MentionKey], [this] { AppearanceChoices("mention_key"); } },
-    { "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } }
   };
+  // Inside Duet (which sets DUET_HARBOR_CATALOGUE) Harbor ships in the app bundle and Duet's updater replaces it.
+  if (!getenv("DUET_HARBOR_CATALOGUE"))
+    m_Options.push_back({ "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } });
   m_Dirty = true;
 }
 void
