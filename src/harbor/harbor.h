@@ -121,6 +121,7 @@ private:
     std::string id;
     bool sent = false, header = false;
     bool quote = false, timestamp = false;
+    std::wstring reactions = {}; // a time row's reactions, drawn at its left
     std::vector<unsigned> styles = {};
     std::vector<size_t> sources = {};
     bool attachment = false;

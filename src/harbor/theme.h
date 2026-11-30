@@ -11,8 +11,8 @@
 // row), or Lifted when the palette has none. ChooseSurfaces picks them from the palette the
 // terminal reports; a terminal that reports none draws them on the default background.
 //
-// Three contrast steps, each zero by default (the look before them), are saved appearance settings
-// (Steps): cards moves Box, Raised and Lifted further from the background along the same palette;
+// Three contrast steps are saved appearance settings (Steps; zero here is no step, and Harbor's
+// defaults are appearance.h's Look): cards moves Box, Raised and Lifted further from the background along the same palette;
 // field gives the composer its own fill that many steps beyond the cards and an outline, the
 // theme's bright black, or its blue while the pane has the keyboard; muted draws dim text in the
 // generated grey ramp's step that many notches nearer the foreground than the terminal's own dim.

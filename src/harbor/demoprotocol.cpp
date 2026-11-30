@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 namespace
 {
@@ -31,7 +32,7 @@ struct DuetMessage
 {
   const char* sender;
   const char* text;
-  const char* reaction = nullptr; // one reaction with a count of 1
+  const char* reaction = nullptr; // reactions, space-separated, each with a count of 1
 };
 struct DuetChat
 {
@@ -63,7 +64,7 @@ DuetChats()
     { pcL, 421, "Papercut Labs", "Org Walk", 9, {
       { "kleya", "I moved the handoff example next to the rule it illustrates. I used an internal handoff so the example can stand on its own." },
       { "self", "Give me the point where ownership changes.", "👍" },
-      { "kleya", "Ownership changes when the receiving lead accepts the outcome and its conditions in writing.", "👀" },
+      { "kleya", "Ownership changes when the receiving lead accepts the outcome and its conditions in writing.", "👀 👍 🎉 🙏 ✅" },
     } },
     { pcL, 712, "Papercut Labs", "Keys & Accounts", 38, {
       { "keys", "The account inventory now shows which quota figures were refreshed and which are still from the previous read." },
@@ -183,8 +184,9 @@ HarborDemo::Seed()
         {
           const auto& message = chat.messages[i];
           add(id, message.sender, message.text, 0);
-          if (message.reaction)
-            m_Messages[id].back().reactions.emojiCounts[message.reaction] = 1;
+          std::istringstream emoji(message.reaction ? message.reaction : "");
+          for (std::string one; emoji >> one;)
+            m_Messages[id].back().reactions.emojiCounts[one] = 1;
           const auto age = chat.minutesAgo + int64_t(chat.messages.size() - i - 1) * 3;
           m_Messages[id].back().timeSent = now - age * 60000;
         }

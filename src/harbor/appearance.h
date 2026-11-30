@@ -2,7 +2,8 @@
 // Harbor's look, read from one JSON file, harbor-appearance.json, in Harbor's configuration directory
 // (PCL-1807). Every value names a choice, a step size or a theme palette entry, never a colour: the
 // terminal's theme supplies every colour. A key that is absent takes the default, so an absent or
-// empty file is the look Harbor had before the file existed. A value that is not allowed is refused
+// empty file is Harbor's default look: cards one step out, no field, muted text in the theme's grey
+// (Teren, Docket pk-o0Ew67Js3GxR). A value that is not allowed is refused
 // with a message naming the key, what is allowed and the fix, and that key keeps its last good value.
 // Watch() reports a saved change through the kernel's file events (kqueue, or inotify on Linux), so
 // every running window picks it up without a timer. Schema is the file's JSON Schema; Harbor writes it
@@ -34,7 +35,9 @@ struct Look
   int quote = 1, quoteLength = 0, messages = 0, timestamp = 1, commands = 0, buttonKey = 0, buttonEnds = 0, mentionKey = 0;
   bool paneLabel = true, outline = false;
   short titleInk = HarborTheme::Blue, outlineInk = HarborTheme::BrightBlack, focusedOutlineInk = HarborTheme::Blue;
-  HarborTheme::Steps steps;
+  // Cards one step out; the input is no field (no fill of its own, no outline); muted text level 1,
+  // drawn in the theme's grey, because Duet's terminfo drops the dim attribute that level 0 uses.
+  HarborTheme::Steps steps{ 1, 0, 1 };
 };
 
 // Each choice key's values, in the order of the setting's integer.
@@ -296,7 +299,7 @@ Parse(const std::string& text, const Look& last, std::vector<std::string>& error
       look.steps.cards = last.steps.cards;
       if (object(key, v, { "step" }))
       {
-        look.steps.cards = 0;
+        look.steps.cards = Look().steps.cards;
         for (const auto& [k, w] : v.members)
           if (k == "step") step("cards.step", w, 4, look.steps.cards, last.steps.cards);
           else unknown("cards." + k, { "step" });
@@ -311,7 +314,7 @@ Parse(const std::string& text, const Look& last, std::vector<std::string>& error
       if (object(key, v, keys))
       {
         const Look d;
-        look.steps.field = 0, look.outline = d.outline, look.outlineInk = d.outlineInk, look.focusedOutlineInk = d.focusedOutlineInk;
+        look.steps.field = d.steps.field, look.outline = d.outline, look.outlineInk = d.outlineInk, look.focusedOutlineInk = d.focusedOutlineInk;
         for (const auto& [k, w] : v.members)
           if (k == "fillStep") step("input.fillStep", w, 4, look.steps.field, last.steps.field);
           else if (k == "outline") boolean("input.outline", w, look.outline, last.outline);
@@ -326,7 +329,7 @@ Parse(const std::string& text, const Look& last, std::vector<std::string>& error
       look.steps.muted = last.steps.muted;
       if (object(key, v, { "level" }))
       {
-        look.steps.muted = 0;
+        look.steps.muted = Look().steps.muted;
         for (const auto& [k, w] : v.members)
           if (k == "level") step("mutedText.level", w, 3, look.steps.muted, last.steps.muted);
           else unknown("mutedText." + k, { "level" });
@@ -464,7 +467,7 @@ constexpr const char* Schema = R"SCHEMA({
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "step": { "description": "How many theme grey-ramp steps further from the background every card is drawn (0 is today's quietest visible step).", "type": "integer", "minimum": 0, "maximum": 4, "default": 0 }
+        "step": { "description": "How many theme grey-ramp steps further from the background every card is drawn (0 is the quietest visible step).", "type": "integer", "minimum": 0, "maximum": 4, "default": 1 }
       }
     },
     "input": {
@@ -483,7 +486,7 @@ constexpr const char* Schema = R"SCHEMA({
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "level": { "description": "0 uses the terminal's dim attribute; 1-3 draw it in the theme grey-ramp step 5/8, 6/8 or 7/8 of the way from the background to the text colour (needs Ghostty palette-generate; otherwise as 0).", "type": "integer", "minimum": 0, "maximum": 3, "default": 0 }
+        "level": { "description": "0 uses the terminal's dim attribute; 1-3 draw it in the theme grey-ramp step 5/8, 6/8 or 7/8 of the way from the background to the text colour (needs Ghostty palette-generate; otherwise as 0).", "type": "integer", "minimum": 0, "maximum": 3, "default": 1 }
       }
     }
   }

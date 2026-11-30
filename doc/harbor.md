@@ -75,7 +75,9 @@ the directory given with `-d`; Duet's live profile is `~/.duet-trial/harbor-live
 beside it as `harbor-appearance.schema.json`, and the file names it in `"$schema"`; the schema describes every key
 and its allowed values. Values name choices, step sizes or theme palette entries (`"blue"`, `"bright-black"`,
 `"foreground"` or an index 0-255), never hex colours, so the terminal's theme supplies every colour. A missing key
-takes its default and a missing file is the default look. A saved change appears in every open Harbor window at
+takes its default and a missing file is the default look: cards one step out from the background, no input field
+(no fill of its own and no outline) and muted text drawn in the theme's grey (`mutedText` level 1), because a
+terminal whose terminfo drops the dim attribute, such as Duet's, shows level 0 as ordinary text. A saved change appears in every open Harbor window at
 once. A value that is not allowed is refused on the status line, naming the key and what is allowed, and that key
 keeps its last good value. Choosing a setting in Commands → Settings rewrites the file with every key.
 Until the file exists, Harbor reads the `harbor-appearance` file earlier releases wrote.

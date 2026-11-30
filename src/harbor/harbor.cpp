@@ -1986,18 +1986,23 @@ Harbor::BuildRows()
                            false });
       }
     }
-    if (!m.reactions.emojiCounts.empty())
-    {
-      std::string value;
-      for (auto& r : m.reactions.emojiCounts)
-        value += r.first + " " + std::to_string(r.second) + " ";
+    // One blank row inside the card, then the reactions on the left of the time's row (Teren, Docket
+    // pk-o0Ew67Js3GxR). Reactions that do not fit beside the time, or a time at the top, take their own rows.
+    std::wstring reactions;
+    for (auto& r : m.reactions.emojiCounts)
+      reactions += (reactions.empty() ? L"" : L" ") + W(r.first + " " + std::to_string(r.second));
+    const bool bottom = m_TimestampPosition == 1;
+    if (bottom || !reactions.empty())
       m_Rows.push_back({ L"", id, m.isOutgoing, false });
-      m_Rows.push_back({ W(value), id, m.isOutgoing, false });
-    }
-    if (m_TimestampPosition == 1)
+    const bool beside = bottom && Width(reactions) + 2 + Width(right) <= width;
+    if (!reactions.empty() && !beside)
+      for (const auto& line : Layout(reactions, width).lines)
+        m_Rows.push_back({ line, id, m.isOutgoing, false });
+    if (bottom)
     {
       Row stamp{ W(time), id, m.isOutgoing, false };
       stamp.timestamp = true;
+      if (beside) stamp.reactions = reactions;
       m_Rows.push_back(std::move(stamp));
     }
     m_Rows.push_back({ L"", id, m.isOutgoing, false });
@@ -2340,6 +2345,8 @@ Harbor::Draw()
           col += Width(row.text[j]);
         }
       }
+      if (row.timestamp && !row.reactions.empty())
+        Text(y, x + 2, std::min(w - 4, Width(row.reactions)), row.reactions, color);
       if (row.timestamp)
         Text(y, x + w - 2 - std::min(w - 4, Width(row.text)), std::min(w - 4, Width(row.text)),
              row.text, selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
