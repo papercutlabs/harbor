@@ -1,0 +1,36 @@
+name: ccache measure
+
+# Temporary measurement for PCL-1648: times the same all-hit rebuild under different ccache settings.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ccache-measure.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Setup ccache
+      id: ccache
+      uses: ./.github/actions/setup-ccache
+    - name: Deps
+      run: ./make.sh deps -y
+    - name: Warm build, then the same rebuild under each setting
+      run: |
+        ccache --show-config | grep -E "^\(.*\) (direct_mode|compression|compression_level|hash_dir|sloppiness|max_size|cache_dir|compiler_check|depend_mode|inode_cache|file_clone|hard_link|run_second_cpp)" || true
+        ccache -sv | head -30
+        t() { s=$SECONDS; "$@" > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: ${label}"; grep "Ccache stats" /tmp/build.log; }
+        label="warm (fills any miss)"; t ./make.sh build -y
+        for cfg in "default:" "nodirect:CCACHE_NODIRECT=1" "nocompress:CCACHE_NOCOMPRESS=1" "inode_cache_off:CCACHE_NOINODECACHE=1" "sloppy_mtime:CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros" "depend:CCACHE_DEPEND=1" "hardlink_nocompress:CCACHE_NOCOMPRESS=1 CCACHE_HARDLINK=1"; do
+          label="${cfg%%:*}"; envs="${cfg#*:}"
+          rm -rf build
+          ccache -z > /dev/null
+          s=$SECONDS; env $envs ./make.sh build -y > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: $label ($envs)"; grep "Ccache stats" /tmp/build.log
+        done
+        ccache -sv | head -40
