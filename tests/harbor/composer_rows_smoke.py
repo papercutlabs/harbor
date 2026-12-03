@@ -10,8 +10,8 @@ NEWLINE = b'\x1b[13;2u'
 
 
 def click(t, x, y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M', wait=.03)
-    t.send(f'\x1b[<0;{x+1};{y+1}m', wait=.03)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
+    t.send(f'\x1b[<0;{x+1};{y+1}m')
 
 
 def reset(t, text):
