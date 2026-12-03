@@ -12,6 +12,8 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
+    env:
+      GOMODCACHE: /home/runner/go-mod
     steps:
     - uses: actions/checkout@v5
       with:
@@ -29,7 +31,7 @@ jobs:
         label="warm (fills any miss)"; t ./make.sh build -y
         for cfg in "default:" "nodirect:CCACHE_NODIRECT=1" "nocompress:CCACHE_NOCOMPRESS=1" "inode_cache_off:CCACHE_NOINODECACHE=1" "sloppy_mtime:CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros" "depend:CCACHE_DEPEND=1" "hardlink_nocompress:CCACHE_NOCOMPRESS=1 CCACHE_HARDLINK=1"; do
           label="${cfg%%:*}"; envs="${cfg#*:}"
-          rm -rf build
+          chmod -R u+w build 2>/dev/null; rm -rf build
           ccache -z > /dev/null
           s=$SECONDS; env $envs ./make.sh build -y > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: $label ($envs)"; grep "Ccache stats" /tmp/build.log
         done
