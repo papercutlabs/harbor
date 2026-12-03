@@ -24,8 +24,8 @@ try:
     t.send(b'\x15'); t.send(b'\x1b'); t.send(b'\r'); t.expect('Message actions')
     t.snapshot('harbor-refined-actions-50')
     # One outside click dismisses, consumes the event, and does not reopen actions.
-    t.send(b'\x1b[<0;2;25M', wait=.06)
-    t.send(b'\x1b[<0;2;25m', wait=.1)
+    t.send(b'\x1b[<0;2;25M')
+    t.send(b'\x1b[<0;2;25m')
     assert 'Message actions' not in t.text
     t.send(b'\x1b[13;2u')
     assert 'COMPOSE' in t.text
@@ -33,7 +33,7 @@ try:
     t.send(b'\x15')
     fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
     t.send('existing caption ')
-    t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+    t.send('\x1b[200~' + fixture + '\x1b[201~')
     t.expect('Caption · type to add')
     t.send('edited in preview')
     t.snapshot('harbor-refined-caption-50')

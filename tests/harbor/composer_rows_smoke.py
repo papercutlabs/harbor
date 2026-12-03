@@ -10,8 +10,8 @@ NEWLINE = b'\x1b[13;2u'
 
 
 def click(t, x, y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M', wait=.03)
-    t.send(f'\x1b[<0;{x+1};{y+1}m', wait=.03)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
+    t.send(f'\x1b[<0;{x+1};{y+1}m')
 
 
 def reset(t, text):
@@ -119,7 +119,7 @@ def check_newline_navigation():
                                     (b'\x1bOD', len(prefix)),
                                     (b'\x1bOD', len(prefix) - last_unit),
                                     (b'\x1bOC', len(prefix))):
-                    t.send(key, wait=.03)
+                    t.send(key)
                     position(offset)
                 if '\n' not in prefix:
                     # Reach the same edge from the beginning, one grapheme at a time.
@@ -128,7 +128,7 @@ def check_newline_navigation():
                     stops = [i for i in range(1, len(prefix) + 1)
                              if i == len(prefix) or wcwidth(prefix[i]) != 0]
                     for offset in stops:
-                        t.send(b'\x1bOC', wait=.01)
+                        t.send(b'\x1bOC')
                         position(offset)
             finally:
                 t.close()
@@ -165,7 +165,7 @@ def check_integrated_cursor():
                 t.clear_draft()
                 t.send('caption_frame')
                 fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
-                t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+                t.send('\x1b[200~' + fixture + '\x1b[201~')
                 t.expect('Caption · type to add'); t.send('X')
                 x, y = locate(t, 'caption_frameX')
                 expect_cursor(t, (x + len('caption_frameX'), y), ('caption caret', strip_enabled))
@@ -189,7 +189,7 @@ for cols in (34, 50, 112):
         for key in KEYS:
             # End and middle of a final hard row; newline and suffix survive.
             reset(t, 'hard_keep\nabcdef tail')
-            for _ in range(4): t.send(b'\x1bOD', wait=.01)
+            for _ in range(4): t.send(b'\x1bOD')
             t.send(key); t.send('Z')
             expect(t, 'Ztail'); expect(t, 'hard_keep')
             # At the start of that row, the previous newline must remain.
@@ -238,7 +238,7 @@ for cols in (34, 50, 112):
         # Caption preview uses its own display width and the same click/edit behavior.
         reset(t, 'caption_keep\n界e\u0301🌊')
         fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
-        t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+        t.send('\x1b[200~' + fixture + '\x1b[201~')
         t.expect('Preview attachments')
         x, y = locate(t, '界é🌊')
         click(t, x + 4, y); t.send('X'); expect(t, '界é🌊X')

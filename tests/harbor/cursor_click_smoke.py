@@ -2,8 +2,8 @@
 from native_smoke import Terminal
 
 def click(t,x,y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M',wait=.05)
-    t.send(f'\x1b[<0;{x+1};{y+1}m',wait=.1)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
+    t.send(f'\x1b[<0;{x+1};{y+1}m')
 
 t=Terminal(cols=50,rows=38)
 try:
@@ -26,7 +26,7 @@ try:
     click(t,8,y);t.send('X');t.expect('liXne 6')
     t.clear_draft(10);t.send('caption ')
     fixture=str(__import__('native_smoke').ROOT/'tests/harbor/fixtures/new-shelf.md')
-    t.send('\x1b[200~'+fixture+'\x1b[201~',wait=.4)
+    t.send('\x1b[200~'+fixture+'\x1b[201~')
     t.expect('Caption · type to add')
     y=next(y for y,row in enumerate(t.screen.display) if 'caption ' in row and 'Caption' not in row)
     x=t.screen.display[y].index('caption ')+3

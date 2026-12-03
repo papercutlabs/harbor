@@ -29,7 +29,7 @@ def check(mode, cached=False, failure=None):
         def opens():return opened.read_text().splitlines() if opened.exists() else []
         def click_picture(name):
             y=next(y for y,line in enumerate(t.screen.display) if name in line)
-            t.send(f'\x1b[<0;9;{y+2}M',wait=.03);t.send(f'\x1b[<0;9;{y+2}m',wait=.06)
+            t.send(f'\x1b[<0;9;{y+2}M');t.send(f'\x1b[<0;9;{y+2}m')
         def expect_open(path, count):
             deadline=time.monotonic()+7
             while len(opens())<count and time.monotonic()<deadline:t.pump(.08)

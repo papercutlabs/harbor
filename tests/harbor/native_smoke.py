@@ -91,7 +91,6 @@ class Terminal:
             exe = Path(executable or os.environ.get('HARBOR_EXECUTABLE', ROOT/'build-harbor/bin/harbor'))
             os.execv(str(exe), [str(exe), '--demo', '-d', self.config] + list(args or []))
         os.close(slave)
-        self.pump(.6)
         try: self.expect('Ctrl+/', timeout=10)
         except Exception:
             self.close()
@@ -127,9 +126,32 @@ class Terminal:
                         break
                     self.vt_pending=self.vt_pending[apc_end+2:]
         return self.text
-    def send(self, data, wait=.15):
+    def send(self, data, wait=None, paints=.15):
+        """Write input, then wait for Harbor to repaint in answer and finish that frame.
+
+        The wait ends at the first output after the write plus one 20 ms poll with no more
+        output (Harbor draws at most once per 16 ms). Input that may draw nothing (a delete
+        on an empty draft, a click on the caret's own cell) gives up waiting for output after
+        `paints` seconds without failing. paints=True is for input that must draw: it fails
+        after 3 s naming the input. An explicit `wait` is a fixed pause for a caller that
+        needs one; none remain except where the effect is not a repaint.
+        """
+        before = len(self.raw)
         os.write(self.master, data.encode() if isinstance(data, str) else data)
-        return self.pump(wait)
+        if wait is not None:
+            return self.pump(wait)
+        deadline = time.monotonic() + (3 if paints is True else paints)
+        while len(self.raw) == before:
+            if time.monotonic() >= deadline:
+                if paints is not True:
+                    break
+                raise AssertionError((f'waited 3 s for Harbor to repaint after input {data!r}; nothing was drawn', self.text))
+            self.pump(.01)
+        while True:
+            seen = len(self.raw)
+            self.pump(.02)
+            if len(self.raw) == seen:
+                return self.text
     def expect(self, text, timeout=3):
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
@@ -253,8 +275,8 @@ if __name__=='__main__':
         t.picker('Studio');check('Switching away stops playback')
         t.picker('Marina');t.send(b'\x1b');t.send('caption')
         fixture=str(ROOT/'tests/harbor/fixtures/new-shelf.md')
-        t.send('\x1b[200~'+fixture+'\x1b[201~',wait=.4);t.expect('Preview attachments');t.expect('new-shelf.md');t.click_text('Cancel');t.expect('caption');check('Dropped document confirmation cancels without losing draft')
-        t.send('\x1b[200~'+fixture+'\x1b[201~',wait=.4);t.expect('Preview attachments');t.click_text('Send 1 attachment');t.delivered('new-shelf.md');assert 'Preview attachments' not in t.text;check('Dropped document sends only after confirmation')
+        t.send('\x1b[200~'+fixture+'\x1b[201~');t.expect('Preview attachments');t.expect('new-shelf.md');t.click_text('Cancel');t.expect('caption');check('Dropped document confirmation cancels without losing draft')
+        t.send('\x1b[200~'+fixture+'\x1b[201~');t.expect('Preview attachments');t.click_text('Send 1 attachment');t.delivered('new-shelf.md');assert 'Preview attachments' not in t.text;check('Dropped document sends only after confirmation')
         t.send('Persistent final draft');t.resize(110,42);t.expect('CONVERSATIONS');t.snapshot('harbor-native-wide');check('Wide layout shows chat list')
         t.resize(50,38);assert 'CONVERSATIONS' not in t.text;t.expect('Persistent final draft');t.snapshot('harbor-native-narrow');check('50-column layout uses full conversation width')
         t.resize(28,15);t.expect('Ctrl+/');t.resize(56,38);check('Small terminal resize does not crash')

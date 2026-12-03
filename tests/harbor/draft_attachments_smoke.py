@@ -9,7 +9,7 @@ from native_smoke import ROOT, Terminal
 
 
 def click(terminal, x, y):
-    terminal.send(f'\x1b[<0;{x + 1};{y + 1}M', wait=.03)
+    terminal.send(f'\x1b[<0;{x + 1};{y + 1}M')
     terminal.send(f'\x1b[<0;{x + 1};{y + 1}m')
 
 

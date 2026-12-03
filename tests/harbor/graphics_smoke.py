@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-portrait-') as directory:
         assert portraits, 'No letterboxed portrait PNG was transmitted'
         t.send(b'\x1b'); t.picker('Marina')
         for _ in range(16):
-            t.send(b'\x1b[<64;20;10M', wait=.1)
+            t.send(b'\x1b[<64;20;10M')
         placements = [item for kind,item in graphics(t.raw) if kind == 'placement']
         assert any(int(p[b'y']) > 0 for p in placements), 'No cropped scrolling placement observed'
         for p in placements:

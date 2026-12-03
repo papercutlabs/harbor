@@ -88,7 +88,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         assert inspect()[8]=='0'
         busy()
         y=next(y for y,line in enumerate(t.screen.display) if 'harbor.png' in line)
-        t.send(f'\x1b[<0;9;{y+2}M',wait=.03);t.send(f'\x1b[<0;9;{y+2}m',wait=.03)
+        t.send(f'\x1b[<0;9;{y+2}M');t.send(f'\x1b[<0;9;{y+2}m')
         t.expect('Opening picture');t.send('x');t.expect('guard draftx')
         queued=inspect();assert queued[7:9]==['0','0'] and not opened.exists(),'open escaped the held EX guard or queued action was reported ready'
         t.send(b'\x0f');t.expect('Commands');t.send(b'\x1b')
@@ -107,7 +107,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         if office_driver:
             # A stale positive packet cannot force activation after deliberate input revoked it.
             y=next(y for y,line in enumerate(t.screen.display) if 'harbor.png' in line)
-            t.send(f'\x1b[<0;9;{y+2}M',wait=.03);t.send(f'\x1b[<0;9;{y+2}m',wait=.1)
+            t.send(f'\x1b[<0;9;{y+2}M');t.send(f'\x1b[<0;9;{y+2}m')
             granted=inspect();assert int(granted[8])>0
             passive=root/'passive-effect';passive.mkdir();(passive/'release').touch()
             result=root/'passive-result.json'
@@ -126,7 +126,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         # Settings' normal update exec keeps the PID/surface while replacing native state.
         # A surviving Office allowance must distinguish the next explicit open.
         y=next(y for y,line in enumerate(t.screen.display) if 'harbor.png' in line)
-        t.send(f'\x1b[<0;9;{y+2}M',wait=.03);t.send(f'\x1b[<0;9;{y+2}m',wait=.1)
+        t.send(f'\x1b[<0;9;{y+2}M');t.send(f'\x1b[<0;9;{y+2}m')
         pre_exec=inspect();assert int(pre_exec[8])>0
         restart_holder=None
         if office_driver:
@@ -152,7 +152,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         post_reset=list(restored);assert post_reset[8]=='0',post_reset
         t.expect('harbor.png')
         y=next(y for y,line in enumerate(t.screen.display) if 'harbor.png' in line)
-        t.send(f'\x1b[<0;9;{y+2}M',wait=.03);t.send(f'\x1b[<0;9;{y+2}m',wait=.1)
+        t.send(f'\x1b[<0;9;{y+2}M');t.send(f'\x1b[<0;9;{y+2}m')
         post_exec=inspect();assert int(post_exec[8])>int(pre_exec[8]),(pre_exec,post_exec)
         print('PREVIEW_RESTART_SAMPLES '+json.dumps({'before': '\t'.join(pre_exec)+'\n',
             'reset':'\t'.join(post_reset)+'\n','after':'\t'.join(post_exec)+'\n'}),flush=True)
