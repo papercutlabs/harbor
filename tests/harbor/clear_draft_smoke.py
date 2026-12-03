@@ -1,10 +1,18 @@
 """Clear only the focused chat composer through the native terminal decoder."""
 import tempfile
+import time
 
 from native_smoke import Terminal
 
 
 def expect_empty_composer(terminal, chat):
+    # The composer repaints in more than one frame; wait for it to be empty before checking.
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        line = terminal.screen.display[terminal.screen.cursor.y]
+        if line.strip() == '›' and not terminal.screen.cursor.hidden:
+            break
+        terminal.pump(.02)
     assert chat in terminal.screen.display[0], terminal.text
     assert not terminal.screen.cursor.hidden, terminal.text
     line = terminal.screen.display[terminal.screen.cursor.y]

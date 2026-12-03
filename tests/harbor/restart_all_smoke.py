@@ -63,7 +63,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         t.send(b'\x0f')
         for _ in range(30):
             if 'Settings' in t.text:break
-            t.send(b'\x1b[B')
+            t.send(b'\x1b[B',wait=.02)
         t.click_text('Settings')
         evidence=os.environ.get('HARBOR_RESTART_EVIDENCE')
         if evidence:
@@ -172,7 +172,7 @@ for record in (home/'.office/harbor-windows').iterdir():
                 if visible and (context is None or context in t.text):return
                 # A taller following reply can leave only this message's final
                 # body row at the viewport top. Reveal the context before testing it.
-                t.send(b'\x1b[<64;20;20M' if visible else b'\x1b[5~')
+                t.send(b'\x1b[<64;20;20M' if visible else b'\x1b[5~',wait=.05)
             raise AssertionError(('message body unavailable',text,t.text))
         find_body(a,'The code word');a.message_tool('The code word','Reveal spoiler')
         a.expect('The code word is harbor-42, keep it.')

@@ -169,8 +169,8 @@ class Terminal:
         self.expect(text)
         y=next(i for i,line in enumerate(self.screen.display) if text in line)
         x=self.screen.display[y].index(text)+1
-        self.send(f'\x1b[<{button};{x+1};{y+1}M')
-        self.send(f'\x1b[<{button};{x+1};{y+1}m')
+        self.send(f'\x1b[<{button};{x+1};{y+1}M',wait=.06)
+        self.send(f'\x1b[<{button};{x+1};{y+1}m',wait=.1)
     def message_tool(self, message, tool):
         self.click_text(message, button=2)
         self.expect('Message actions')
