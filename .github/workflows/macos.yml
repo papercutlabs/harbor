@@ -21,8 +21,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mac-build:
+  mac-shard:
+    name: mac-shard ${{ matrix.shard }}
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
     - name: Checkout
       # Check https://github.com/actions/checkout/releases for newer major versions.
@@ -32,11 +37,10 @@ jobs:
     - name: Setup ccache
       id: ccache
       uses: ./.github/actions/setup-ccache
-    - name: Install build tools, build, run ctest, write man page, install (make.sh all)
-      run: ./make.sh all -y
-    - name: Smoke (side by side) - popup hierarchy, command keys, warm host protocol, warm handoff, word navigation, session check, composer rows, cursor click
-      # Eight scripts side by side. word_navigation_smoke used to run session check, composer rows and cursor
-      # click one after another inside itself (about 85 s on Linux, 113 s on macOS); they now run alongside it.
+    - name: Install build tools, build, run ctest, write man page, install (shard 1 runs make.sh all, the others deps and build)
+      run: |
+        if [ "${{ matrix.shard }}" = 1 ]; then ./make.sh all -y; else ./make.sh deps build -y; fi
+    - name: Smoke (this shard's scripts side by side; shards are listed in tests/harbor/ci_smoke_shards.txt)
       timeout-minutes: 5
       env:
         HARBOR_EXECUTABLE: ${{ github.workspace }}/build/bin/harbor
@@ -44,12 +48,12 @@ jobs:
         python3 -m venv "$RUNNER_TEMP/harbor-smoke-venv"
         py="$RUNNER_TEMP/harbor-smoke-venv/bin/python"
         "$py" -m pip install -r tests/harbor/requirements.txt
-        scripts="reply_display_smoke reply_spacing_smoke appearance_smoke wheel_burst_smoke popup_hierarchy_smoke command_keys_smoke warm_host_protocol warm_handoff_smoke word_navigation_smoke session_check_smoke composer_rows_smoke cursor_click_smoke restart_all_smoke"
-        scripts="$scripts typing_smoke message_click_smoke picture_open_smoke preview_guard_smoke input_latency_smoke ui_identity_smoke"
-        scripts="$scripts shell_copy_smoke restart_generation_smoke command_menu_smoke"
-        scripts="$scripts reply_click_smoke clear_draft_smoke right_click_anchor_smoke inline_photo_paste_smoke"
-        scripts="$scripts draft_restore_smoke duet_draft_order_smoke composer_edit_smoke"
-        scripts="$scripts picker_mode_smoke draft_attachments_smoke telegram_link_smoke telegram_link_click_smoke"
+        # A script listed twice, or listed but absent, fails the shard instead of being skipped.
+        listed=$(grep -v '^#' tests/harbor/ci_smoke_shards.txt | awk '{print $2}')
+        dup=$(printf '%s\n' $listed | sort | uniq -d)
+        [ -z "$dup" ] || { echo "::error::listed twice in ci_smoke_shards.txt: $dup"; exit 1; }
+        scripts=$(awk -v s="${{ matrix.shard }}" '$1 !~ /^#/ && $1 == s {print $2}' tests/harbor/ci_smoke_shards.txt)
+        for s in $scripts; do [ -f "tests/harbor/$s.py" ] || { echo "::error::$s.py missing"; exit 1; }; done
         # A cancelled or timed-out step still shows what each script printed.
         trap 'for s in $scripts; do echo "::group::$s (unfinished)"; cat "$RUNNER_TEMP/$s.log" 2>/dev/null || true; echo "::endgroup::"; done' INT TERM
         for s in $scripts; do
@@ -67,8 +71,18 @@ jobs:
         done
         exit $failed
     - name: Save build cache (main only)
-      if: ${{ !cancelled() && github.event_name == 'push' }}
+      if: ${{ !cancelled() && github.event_name == 'push' && matrix.shard == 1 }}
       uses: actions/cache/save@v5
       with:
         path: ${{ steps.ccache.outputs.path }}
         key: ${{ steps.ccache.outputs.key }}
+
+  # The required check keeps its name. It passes when every shard passed.
+  mac-build:
+    runs-on: ubuntu-latest
+    needs: mac-shard
+    if: ${{ always() }}
+    steps:
+    - name: Shards result
+      run: |
+        [ "${{ needs.mac-shard.result }}" = success ] || { echo "::error::mac-shard result: ${{ needs.mac-shard.result }}"; exit 1; }

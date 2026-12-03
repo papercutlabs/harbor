@@ -1,0 +1,35 @@
+# CI smoke scripts and the shard each runs in (linux.yml and macos.yml). Shard 1 also runs make.sh all (ctest, doc, install).
+# Every tests/harbor/*_smoke.py CI ran before is listed once; a script missing here or listed twice fails the shard.
+1 command_keys_smoke
+1 composer_edit_smoke
+1 draft_attachments_smoke
+1 duet_draft_order_smoke
+1 inline_photo_paste_smoke
+1 picture_open_smoke
+1 popup_hierarchy_smoke
+1 warm_handoff_smoke
+2 command_menu_smoke
+2 composer_rows_smoke
+2 cursor_click_smoke
+2 input_latency_smoke
+2 picker_mode_smoke
+2 preview_guard_smoke
+2 telegram_link_smoke
+2 word_navigation_smoke
+3 appearance_smoke
+3 draft_restore_smoke
+3 message_click_smoke
+3 reply_click_smoke
+3 restart_all_smoke
+3 session_check_smoke
+3 telegram_link_click_smoke
+3 ui_identity_smoke
+4 clear_draft_smoke
+4 reply_display_smoke
+4 reply_spacing_smoke
+4 restart_generation_smoke
+4 right_click_anchor_smoke
+4 shell_copy_smoke
+4 typing_smoke
+4 warm_host_protocol
+4 wheel_burst_smoke
