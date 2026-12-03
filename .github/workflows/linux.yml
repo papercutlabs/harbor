@@ -36,6 +36,9 @@ jobs:
         go-version-file: lib/wmchat/go/go.mod
         cache-dependency-path: |
           **/go.sum
+    - name: Point the build's Go at the cached module directory
+      # lib/wmchat/go/CMakeLists.txt sets GOPATH to a directory inside build/, so without this the toolchain and modules land there and are never cached.
+      run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
     - name: Setup ccache
       id: ccache
       uses: ./.github/actions/setup-ccache
