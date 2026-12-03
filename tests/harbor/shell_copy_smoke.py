@@ -41,7 +41,7 @@ def icon(t, label, index=0):
 
 def mouse(t, p, action):
     x,y=p
-    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}',wait=.1)
+    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}')
 
 def copy(t, p, expected):
     clipboard.write_text('unchanged until release')

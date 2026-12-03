@@ -10,7 +10,7 @@ def locate(terminal, text):
 
 
 def click(terminal, x, y, button=0):
-    terminal.send(f'\x1b[<{button};{x + 1};{y + 1}M', wait=.03)
+    terminal.send(f'\x1b[<{button};{x + 1};{y + 1}M')
     terminal.send(f'\x1b[<{button};{x + 1};{y + 1}m')
 
 

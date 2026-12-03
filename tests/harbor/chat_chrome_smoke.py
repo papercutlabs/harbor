@@ -153,7 +153,7 @@ for use_click in (False, True):
     try:
         t.picker('Marina'); t.send('kept attachment caption'); t.send(b'\x1b[5~')
         fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
-        t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+        t.send('\x1b[200~' + fixture + '\x1b[201~')
         t.expect('Preview attachments'); wait_for(t, '↓ 3 new', timeout=8)
         capture(t, f'unseen-attachment-{"click" if use_click else "key"}-56')
         if use_click: t.click_text('↓ 3 new')
@@ -184,7 +184,7 @@ for context, use_click in [('reply', False), ('edit', True)]:
             t.clear_draft()
         t.expect(label)
         t.send('context head'); t.send(b'\x1b[13;2u'); t.send('context tail')
-        for _ in range(4): t.send(b'\x1b[D', wait=.02)
+        for _ in range(4): t.send(b'\x1b[D')
         t.send(b'\x1b[5~')
         t.expect('▀')
         before = prompt_row(t)

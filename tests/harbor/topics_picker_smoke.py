@@ -9,7 +9,7 @@ def exact_parent(t):
     t.send(b'\x0b'); t.expect('Find a conversation');t.send('Team forum')
     search=next(y for y,row in enumerate(t.screen.display) if '› Team forum' in row)
     y=next(y for y,row in enumerate(t.screen.display) if y>search+1 and row.lstrip(' │›').startswith('Team forum ') and '>' not in row)
-    t.send(f'\x1b[<0;8;{y+1}M',wait=.06);t.send(f'\x1b[<0;8;{y+1}m',wait=.1)
+    t.send(f'\x1b[<0;8;{y+1}M');t.send(f'\x1b[<0;8;{y+1}m')
     t.expect('Parent group history.')
 
 t=Terminal(cols=56,rows=42,extra_env={'HARBOR_DEMO_TOPICS':'1'})

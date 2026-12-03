@@ -62,8 +62,8 @@ def held(t):
     t.pump(.6)
     before = t.text
     assert 'press any key to return to Harbor' in ' '.join(before.split()), before
-    t.send(b'\x1b[<0;3;3m', wait=.4)  # a stray SGR release is not a key
-    t.send(b'\x1b[<35;4;3M', wait=.4)  # nor is motion
+    t.send(b'\x1b[<0;3;3m')  # a stray SGR release is not a key
+    t.send(b'\x1b[<35;4;3M')  # nor is motion
     assert t.text == before, t.text
 
 t = Terminal(cols=56, rows=38, extra_env={'HARBOR_DESK_COMMANDS': str(commands)})

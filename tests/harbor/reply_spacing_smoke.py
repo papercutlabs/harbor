@@ -24,7 +24,7 @@ def menu(t,text):
     x,y=find();click(t,x+1,y)
 
 def click(t,x,y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M',wait=.05);t.send(f'\x1b[<0;{x+1};{y+1}m',wait=.15)
+    t.send(f'\x1b[<0;{x+1};{y+1}M');t.send(f'\x1b[<0;{x+1};{y+1}m')
 
 def setting(t,field,value):
     t.send(b'\x0f');menu(t,'Settings');menu(t,field);menu(t,value)
