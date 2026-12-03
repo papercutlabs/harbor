@@ -25,14 +25,13 @@ jobs:
       run: ./make.sh deps -y
     - name: Warm build, then the same rebuild under each setting
       run: |
-        ccache --show-config | grep -E "^\(.*\) (direct_mode|compression|compression_level|hash_dir|sloppiness|max_size|cache_dir|compiler_check|depend_mode|inode_cache|file_clone|hard_link|run_second_cpp)" || true
-        ccache -sv | head -30
-        t() { s=$SECONDS; "$@" > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: ${label}"; grep "Ccache stats" /tmp/build.log; }
-        label="warm (fills any miss)"; t ./make.sh build -y
-        for cfg in "default:" "nodirect:CCACHE_NODIRECT=1" "nocompress:CCACHE_NOCOMPRESS=1" "inode_cache_off:CCACHE_NOINODECACHE=1" "sloppy_mtime:CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros" "depend:CCACHE_DEPEND=1" "hardlink_nocompress:CCACHE_NOCOMPRESS=1 CCACHE_HARDLINK=1"; do
-          label="${cfg%%:*}"; envs="${cfg#*:}"
-          chmod -R u+w build 2>/dev/null; rm -rf build
-          ccache -z > /dev/null
-          s=$SECONDS; env $envs ./make.sh build -y > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: $label ($envs)"; grep "Ccache stats" /tmp/build.log
-        done
+        export CCACHE_LOGFILE=/tmp/ccache.log
+        label="warm"; s=$SECONDS; ./make.sh build -y > /tmp/build.log 2>&1; echo "elapsed $((SECONDS - s)) s: warm"; grep "Ccache stats" /tmp/build.log
+        echo "--- files that missed (source file, then the first reason line)"
+        awk '/Source file:/{src=$NF} /Result: cache_miss|Result: .*miss/{print src}' /tmp/ccache.log | sort | uniq -c
+        grep -c "Manifest entry\|manifest" /tmp/ccache.log || true
+        echo "--- why: lines around a miss"
+        grep -n "cache_miss\|No entry\|not found in the manifest\|Failed to find\|Hash from" /tmp/ccache.log | head -20
+        echo "--- uncacheable calls"
+        grep -E "Result: .*(unsupported|called_for_link|called_for_preprocessing|no_input|multiple|output_to_stdout|bad_compiler|preprocessor_error|compile_failed)" /tmp/ccache.log | sort | uniq -c | sort -rn | head
         ccache -sv | head -40
