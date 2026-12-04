@@ -530,6 +530,10 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       for (auto& u : n->usernames) { w.S(u.first); w.S(u.second); }
       break;
     }
+    case UpdatePinNotifyType:
+    { auto n = std::static_pointer_cast<UpdatePinNotify>(p); w.B(n->success); w.S(n->chatId); w.B(n->isPinned); w.I64(n->timePinned); break; }
+    case PersonChatNotifyType:
+    { auto n = std::static_pointer_cast<PersonChatNotify>(p); w.S(n->chatId); break; }
     default:
       return false; // not consumed by Harbor windows
   }
@@ -663,6 +667,15 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
       p = n;
       break;
     }
+    case UpdatePinNotifyType:
+    {
+      auto n = std::make_shared<UpdatePinNotify>(profileId);
+      n->success = r.B(); n->chatId = r.S(); n->isPinned = r.B(); n->timePinned = r.I64();
+      p = n;
+      break;
+    }
+    case PersonChatNotifyType:
+    { auto n = std::make_shared<PersonChatNotify>(profileId); n->chatId = r.S(); p = n; break; }
     default:
       return nullptr;
   }
