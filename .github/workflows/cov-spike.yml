@@ -1,0 +1,47 @@
+name: Coverage spike
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cov-spike.yml'
+      - '.github/cov-spike.py'
+permissions:
+  contents: read
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: lib/wmchat/go/go.mod
+        cache-dependency-path: |
+          **/go.sum
+    - run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+    - name: Setup ccache
+      uses: ./.github/actions/setup-ccache
+    - name: Instrumented build (gcc --coverage)
+      env:
+        DEV_CMAKEARGS: -DCMAKE_CXX_FLAGS=--coverage -DCMAKE_C_FLAGS=--coverage -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_SHARED_LINKER_FLAGS=--coverage
+      run: |
+        s=$SECONDS
+        ./make.sh deps build -y
+        echo "SPIKE instrumented build (deps and build): $((SECONDS - s)) s"
+        ls build/bin; find build -name '*.gcno' | wc -l
+    - name: Run every smoke script under GCOV_PREFIX
+      env:
+        HARBOR_EXECUTABLE: ${{ github.workspace }}/build/bin/harbor
+      run: |
+        python3 -m venv "$RUNNER_TEMP/v"; py="$RUNNER_TEMP/v/bin/python"
+        "$py" -m pip install -r tests/harbor/requirements.txt
+        s0=$SECONDS
+        for s in $(cat tests/harbor/smoke_scripts.txt); do
+          ( start=$SECONDS; GCOV_PREFIX="$RUNNER_TEMP/cov/$s" "$py" "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.log" 2>&1; echo "SPIKE run $s exit=$? $((SECONDS - start)) s" ) &
+        done
+        wait
+        echo "SPIKE all scripts, wall: $((SECONDS - s0)) s"
+        echo "SPIKE gcda trees:"; find "$RUNNER_TEMP/cov" -name '*.gcda' | wc -l; du -sh "$RUNNER_TEMP/cov"
+        find "$RUNNER_TEMP/cov/reply_click_smoke" -name '*.gcda' | head -5
+    - name: Extract per-function coverage
+      run: python3 .github/cov-spike.py "$RUNNER_TEMP/cov"
