@@ -70,7 +70,7 @@ jobs:
         trap 'for s in $scripts; do echo "::group::$s (unfinished)"; cat "$RUNNER_TEMP/$s.log" 2>/dev/null || true; echo "::endgroup::"; done' INT TERM
         for s in $scripts; do
           # The step's shell runs with -e, so the exit code is caught with || rather than read from $?.
-          ( start=$SECONDS; rc=0; "$py" "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.log" 2>&1 || rc=$?
+          ( start=$SECONDS; rc=0; "$py" tests/harbor/smoke_timing.py "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.log" 2>&1 || rc=$?
             echo "$rc $((SECONDS - start))" > "$RUNNER_TEMP/$s.rc" ) &
         done
         wait
