@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
                     t.expect('Papercut Labs > Doug')
                     assert 'Connecting…' not in t.text
                     t.send('oRg wAlK');t.expect('Papercut Labs > Org Walk')
+                    t.wait_for(lambda:'Papercut Labs > Doug' not in t.text,'Filtered picker still lists Doug')
                     assert 'Papercut Labs > Doug' not in t.text
                     if ROOT:(ROOT/f'cli-{cols}.txt').write_text(t.text)
                     if action=='cancel':t.send(b'\x1b')
@@ -48,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
                     passed(f'{cols} cols: {action} returns exact route after native cleanup')
                 finally:t.close()
                 owner.pump(.02)
+                owner.wait_for(lambda:owner.text==before and (owner.screen.cursor.x,owner.screen.cursor.y)==cursor,'Owner draft/caret moved')
                 assert owner.text==before and (owner.screen.cursor.x,owner.screen.cursor.y)==cursor,'Owner draft/caret moved'
         passed('Hosted picker leaves sibling draft and exact caret unchanged')
         # The same existing backend emits the actual sent-message event to the picker.
