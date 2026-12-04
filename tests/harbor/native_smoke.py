@@ -156,6 +156,12 @@ class Terminal:
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
         assert text in self.text, f'Missing {text!r}:\n{self.text}'
+    def wait_for(self, predicate, label, timeout=15):
+        # Wait for the screen to reach a state, then fail naming it. The deadline only bounds a failure:
+        # a pass returns the moment the state shows, however slow or busy the host is.
+        end=time.monotonic()+timeout
+        while not predicate() and time.monotonic()<end: self.pump(.02)
+        assert predicate(), f'{label}\n{self.text}'
     def expect_gone(self, text, timeout=3):
         # A command's screen gives way to Harbor's own on return; nothing announces it.
         end=time.monotonic()+timeout
@@ -166,8 +172,10 @@ class Terminal:
         self.send(b'\x05')
         self.send(b'\x17' * max(64, lines * 16))
     def picker(self, name):
-        self.send(b'\x0b');self.expect('Find a conversation');self.send(name);self.send(b'\r')
-        deadline=time.monotonic()+3
+        # Waits for the picker to show and to close; a host running dozens of these at once can take
+        # more than 3 s to draw a frame, and the wait returns as soon as the event happens.
+        self.send(b'\x0b');self.expect('Find a conversation',timeout=15);self.send(name);self.send(b'\r')
+        deadline=time.monotonic()+15
         while 'Find a conversation' in self.text and time.monotonic()<deadline: self.pump(.1)
         assert 'Find a conversation' not in self.text, 'Chat picker did not select its result'
     def click_text(self, text, button=0):

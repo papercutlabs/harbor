@@ -84,6 +84,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         a.click_text(note,button=2);a.click_text('Reply');a.send('anchored draft')
         a.send(b'\x1b[D'*3)
         def history(t):
+            t.wait_for(lambda:any('Replying' in line for line in t.screen.display),'Reply banner not drawn')
             reply=next(i for i,line in enumerate(t.screen.display) if 'Replying' in line)
             return [line.rstrip() for line in t.screen.display[4:reply]]
         before_history=history(a)

@@ -8,8 +8,12 @@ from native_smoke import Terminal
 
 def composer(t, expected):
     # pyte combines a base and combining accent into its displayed NFC character.
+    # The last input may still be repainting (send returns after a quiet 20 ms, which a busy host
+    # can break in the middle of a frame), so wait for the draft to show before asserting on it.
+    want = unicodedata.normalize('NFC', expected)
+    t.wait_for(lambda: want in unicodedata.normalize('NFC', t.text), repr(expected))
     shown = unicodedata.normalize('NFC', t.text)
-    assert unicodedata.normalize('NFC', expected) in shown, (expected, t.text)
+    assert want in shown, (expected, t.text)
 
 
 def reset(t, text=''):
