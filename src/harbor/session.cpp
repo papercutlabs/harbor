@@ -267,6 +267,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // 0.1.41 appends the GetGroupMembers request and NewGroupMembers notify for mention suggestions;
   // every other message keeps the 0.1.40 contract. A window never sends that request to an older
   // backend (Connection::Send), so typing @ there shows no list and the session stays up.
+  // 0.1.42 adds the pin updates (UpdatePinNotify, now carried) and the appended PersonChat notify for Duet's
+  // Hide Personal Chats; every other message keeps the 0.1.41 contract. An older backend sends neither, so its
+  // windows mark no chat as personal and learn a pin only when the chat list loads.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -299,7 +302,11 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
          (p_Client == "0.1.41" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
                                   p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
-                                  p_Backend == "0.1.40"));
+                                  p_Backend == "0.1.40")) ||
+         (p_Client == "0.1.42" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
+                                  p_Backend == "0.1.40" || p_Backend == "0.1.41"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -975,6 +982,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
+      case UpdatePinNotifyType: case PersonChatNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)

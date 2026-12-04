@@ -96,6 +96,33 @@ DuetChats()
     } },
   };
 }
+// Duet's Hide Personal Chats fixtures (HARBOR_DEMO_PERSONAL_CHATS=1): a person, a bot, a pinned person and Saved
+// Messages. Their ids are user ids, as a Telegram private chat's are.
+struct DuetPersonalChat
+{
+  DuetChat chat;
+  bool person;
+  bool pinned;
+};
+std::vector<DuetPersonalChat>
+DuetPersonalChats()
+{
+  if (!getenv("HARBOR_DEMO_PERSONAL_CHATS")) return {};
+  return {
+    { { 7100000001LL, 0, "Marina Tan", "", 6, { { "marina", "Are we still on for dinner on Thursday?" } } }, true, false },
+    { { 7100000002LL, 0, "Quota Bot", "", 14, { { "quotabot", "Daily usage: Claude 41%, Codex 18%." } } }, false, false },
+    { { 7100000003LL, 0, "Leo Marsh", "", 30, { { "leo", "Sent you the photos from the weekend." } } }, true, true },
+    { { 7100000000LL, 0, "Saved Messages", "", 45, { { "self", "Passport renewal form, page 2." } } }, false, false },
+  };
+}
+// The fork's Duet chats with the personal fixtures after them.
+std::vector<DuetChat>
+DuetListedChats()
+{
+  auto chats = DuetChats();
+  for (auto& personal : DuetPersonalChats()) chats.push_back(personal.chat);
+  return chats;
+}
 // UTF-16 length, the unit native ranges use
 int32_t
 U16(const std::string& utf8)
@@ -180,7 +207,7 @@ HarborDemo::Seed()
     if (getenv("HARBOR_DEMO_ROUTES") && getenv("DUET_HARBOR_CATALOGUE"))
     {
       const auto now = TimeUtil::GetCurrentTimeMSec();
-      for (const auto& chat : DuetChats())
+      for (const auto& chat : DuetListedChats())
       {
         const auto id = chat.Id();
         for (size_t i = 0; i < chat.messages.size(); ++i)
@@ -624,7 +651,7 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
         const bool routed = getenv("HARBOR_DEMO_ROUTES");
         if (routed && getenv("DUET_HARBOR_CATALOGUE"))
         {
-          for (const auto& chat : DuetChats())
+          for (const auto& chat : DuetListedChats())
           {
             ContactInfo contact;
             contact.id = chat.Id();
@@ -677,11 +704,24 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
           c.isPinned = true;
           c.lastMessageTime = 8000000000000000000LL;
         }
+        for (const auto& personal : DuetPersonalChats())
+          if (personal.chat.Id() == c.id && personal.pinned)
+          {
+            c.isPinned = true;
+            c.lastMessageTime = 7000000000000000000LL;
+          }
         const auto topic = TelegramForum::TopicNumber(c.id);
         c.isUnread = c.id == "marina" || (getenv("DUET_HARBOR_CATALOGUE") && (topic == 550 || topic == 712));
         n->chatInfos.push_back(c);
       }
       Emit(n);
+      for (const auto& personal : DuetPersonalChats())
+        if (personal.person && m_Messages.count(personal.chat.Id()))
+        {
+          auto person = std::make_shared<PersonChatNotify>(m_Id);
+          person->chatId = personal.chat.Id();
+          Emit(person);
+        }
       break;
     }
     case ResolveTelegramLinkRequestType:

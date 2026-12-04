@@ -97,6 +97,8 @@ private:
     int64_t last = 0, actualLast = 0;
     std::string preview;
     bool previewNative = false; // preview came from native text: show it literally, never parse it
+    // one-to-one with a person, and pinned in the main list: what Duet's Hide Personal Chats reads from the picker file
+    bool person = false, pinned = false;
     // per-message presentation the user chose: revealed spoilers, expanded quotes
     std::set<std::string> revealed, expanded;
     // messages fetched out of sequence (reply originals, search hits) older than loaded history;

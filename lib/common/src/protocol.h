@@ -135,6 +135,7 @@ enum MessageType
   SendCallbackQueryRequestType,
   CallbackQueryAnswerNotifyType,
   MessageKeyboardNotifyType,
+  PersonChatNotifyType,
 };
 
 struct ContactInfo
@@ -848,6 +849,17 @@ public:
   std::string chatId;
   std::vector<ContactInfo> contactInfos;
   std::map<std::string, std::string> usernames; // userId -> active Telegram username, when the member has one
+};
+
+// A chat that is one-to-one with a person, so not a bot, a group or Saved Messages (Duet's Hide Personal Chats).
+// The Telegram backend sends it after the chat's NewChatsNotify.
+class PersonChatNotify : public ServiceMessage
+{
+public:
+  explicit PersonChatNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return PersonChatNotifyType; }
+  std::string chatId;
 };
 
 class UpdateArchivedNotify : public ServiceMessage

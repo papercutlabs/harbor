@@ -282,6 +282,8 @@ private:
   std::map<int64_t, ContactInfo> m_ContactInfos;
   std::map<int64_t, std::string> m_Usernames; // first active username, for mention suggestions
   std::map<int64_t, ChatType> m_ChatTypes;
+  // users that are bots, from updateUser, which TDLib sends before any chat that names the user
+  std::set<int64_t> m_BotUserIds;
   int64_t m_CurrentChat = 0;
   std::map<uint32_t, int64_t> m_ViewChats; // view -> its current chat
   std::map<int64_t, int> m_OpenChatRefs; // open TDLib chat -> number of views showing it
@@ -746,9 +748,12 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
 
             if (!tchat) return;
 
+            bool isPerson = false;
             if (tchat->type_->get_id() == td::td_api::chatTypePrivate::ID)
             {
               m_ChatTypes[tchat->id_] = ChatPrivate;
+              const int64_t userId = static_cast<const td::td_api::chatTypePrivate&>(*tchat->type_).user_id_;
+              isPerson = !m_BotUserIds.count(userId) && !IsSelf(userId);
             }
             else if (tchat->type_->get_id() == td::td_api::chatTypeSupergroup::ID)
             {
@@ -771,6 +776,8 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             else if (tchat->type_->get_id() == td::td_api::chatTypeSecret::ID)
             {
               m_ChatTypes[tchat->id_] = ChatSecret;
+              const int64_t userId = static_cast<const td::td_api::chatTypeSecret&>(*tchat->type_).user_id_;
+              isPerson = !m_BotUserIds.count(userId) && !IsSelf(userId);
             }
             else
             {
@@ -826,6 +833,12 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             newChatsNotify->requestId = requestId;
             newChatsNotify->chatInfos = chatInfos;
             CallMessageHandler(newChatsNotify);
+            if (isPerson)
+            {
+              auto personChatNotify = std::make_shared<PersonChatNotify>(m_ProfileId);
+              personChatNotify->chatId = chatInfo.id;
+              CallMessageHandler(personChatNotify);
+            }
 
             bool forum = tchat->view_as_topics_;
             for (const auto& group : m_SupergroupChats)
@@ -2228,6 +2241,10 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     contactInfo.phone = user->phone_number_;
     contactInfo.isSelf = IsSelf(contactId);
     m_ContactInfos[contactId] = contactInfo;
+    if (user->type_ && user->type_->get_id() == td::td_api::userTypeBot::ID)
+      m_BotUserIds.insert(contactId);
+    else
+      m_BotUserIds.erase(contactId);
     if (user->usernames_ && !user->usernames_->active_usernames_.empty())
       m_Usernames[contactId] = user->usernames_->active_usernames_.front();
     else

@@ -1244,7 +1244,8 @@ Harbor::PublishConversationCatalogue()
 
   constexpr size_t sizeLimit = 8 * 1024 * 1024;
   std::string catalogue = "pcl.harbor.conversations.v1\n";
-  std::string snapshot = "pcl.harbor.picker.v1\n";
+  // v2 adds whether a chat is one-to-one with a person and whether it is pinned, for Duet's Hide Personal Chats
+  std::string snapshot = "pcl.harbor.picker.v2\n";
   for (const auto& entry : m_Chats)
   {
     const auto& c = entry.second;
@@ -1260,7 +1261,8 @@ Harbor::PublishConversationCatalogue()
     catalogue += row + '\n';
     if (catalogue.size() > sizeLimit) return;
     if (wantsPreview && snapshot.size() <= sizeLimit)
-      snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\n';
+      snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
+        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\n';
   }
   PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
   if (wantsPreview && snapshot.size() <= sizeLimit)
@@ -1442,6 +1444,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           }
         }
         c.unread = info.isUnread;
+        c.pinned = info.isPinned;
         if (c.loaded && m_Current == Key(p, info.id) && !c.order.empty() &&
             info.lastMessageTime > c.messages[c.order.back()].timeSent)
           Fetch(c);
@@ -1751,6 +1754,28 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           throw std::runtime_error("Could not resume terminal input reader");
         m_LastInput = HarborDeskUpdate::Now();
         refresh();
+      }
+      break;
+    }
+    case PersonChatNotifyType:
+    {
+      auto n = std::static_pointer_cast<PersonChatNotify>(e);
+      auto chat = m_Chats.find(Key(p, n->chatId));
+      if (chat != m_Chats.end() && !chat->second.person)
+      {
+        chat->second.person = true;
+        if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
+      break;
+    }
+    case UpdatePinNotifyType:
+    {
+      auto n = std::static_pointer_cast<UpdatePinNotify>(e);
+      auto chat = m_Chats.find(Key(p, n->chatId));
+      if (chat != m_Chats.end() && chat->second.pinned != n->isPinned)
+      {
+        chat->second.pinned = n->isPinned;
+        if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
       }
       break;
     }
