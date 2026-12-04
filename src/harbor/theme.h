@@ -11,6 +11,12 @@
 // row), or Lifted when the palette has none. ChooseSurfaces picks them from the palette the
 // terminal reports; a terminal that reports none draws them on the default background.
 //
+// Three contrast steps are saved appearance settings (Steps; zero here is no step, and Harbor's
+// defaults are appearance.h's Look): cards moves Box, Raised and Lifted further from the background along the same palette;
+// field gives the composer its own fill that many steps beyond the cards and an outline, the
+// theme's bright black, or its blue while the pane has the keyboard; muted draws dim text in the
+// generated grey ramp's step that many notches nearer the foreground than the terminal's own dim.
+//
 // A new role is one enum entry before RoleCount and one Specs line.
 #include <algorithm>
 #include <array>
@@ -66,6 +72,9 @@ enum Role
   DialogSelected,
   DialogSelectedMark,
   TextSelected,
+  Field,             // the composer: its fill, prompt and draft
+  FieldEdge,         // the composer's outline
+  FieldEdgeFocused,  // the composer's outline while the pane has the keyboard
   RoleCount
 };
 enum Ink : short
@@ -76,7 +85,8 @@ enum Ink : short
   Box = 100,
   Raised,
   Lifted,
-  AccentFill
+  AccentFill,
+  FieldFill
 };
 enum Attr
 {
@@ -137,15 +147,26 @@ constexpr std::array<Spec, RoleCount> Specs = { {
   { Default, AccentFill, Plain },  // DialogSelected: a dialog's selected row
   { Blue, AccentFill, Plain },     // DialogSelectedMark: its arrow
   { Default, Default, Reverse },   // TextSelected: text selected for copying
+  { Default, FieldFill, Plain },   // Field
+  { BrightBlack, FieldFill, Shape }, // FieldEdge: eighth-block glyphs, the line in the foreground
+  { Blue, FieldFill, Shape },      // FieldEdgeFocused
 } };
 
 struct Surfaces
 {
   short box = Default, raised = Default, lifted = Default, accent = Default;
+  short field = Default; // the composer's fill: Box until the field step is set
+  short faint = Default; // dim text's ink, or Default for the terminal's own dim
   bool operator==(const Surfaces& o) const
   {
-    return box == o.box && raised == o.raised && lifted == o.lifted && accent == o.accent;
+    return box == o.box && raised == o.raised && lifted == o.lifted && accent == o.accent && field == o.field &&
+           faint == o.faint;
   }
+};
+// The contrast steps (PCL-1807); all zero is the look before them.
+struct Steps
+{
+  int cards = 0, field = 0, muted = 0;
 };
 struct Resolved
 {
@@ -161,10 +182,14 @@ Resolve(Role role, const Surfaces& surfaces, int colors = 256)
                   : i == Raised ? surfaces.raised
                   : i == Lifted ? surfaces.lifted
                   : i == AccentFill ? surfaces.accent
+                  : i == FieldFill  ? surfaces.field
                                     : short(i);
     return index >= colors ? short(index - 8) : index;
   };
   const Spec& s = Specs[role];
+  // Dim text takes the faint ink when there is one, in place of the terminal's dim.
+  if (s.attr & Dim && s.fg == Default && surfaces.faint != Default)
+    return { surfaces.faint, ink(s.bg), s.attr & ~Dim };
   return { ink(s.fg), ink(s.bg), s.attr };
 }
 
@@ -258,23 +283,84 @@ ChooseAccent(const Reported& r, int colors)
   }
   return best;
 }
+// The candidate that is n steps further from the background than from: each step the next heavier
+// one that differs from it, is no heavier than a quiet fill and keeps the foreground readable.
+// It stops at the last such step; a flat surface stays flat.
+inline short
+Further(const Reported& r, const std::vector<short>& candidates, short from, int n, int colors)
+{
+  const int fg = r[ReportedFg], bg = r[ReportedBg];
+  for (; n > 0 && from != Default; --n)
+  {
+    short best = Default;
+    double bestWeight = 0;
+    for (short i : candidates)
+    {
+      if (i >= colors || r[i] < 0) continue;
+      const double weight = Contrast(r[i], bg);
+      if (weight <= Contrast(r[from], bg) || Contrast(r[i], r[from]) < 1.03 || weight > 2.5 || Contrast(fg, r[i]) < 4.0)
+        continue;
+      if (best == Default || weight < bestWeight) best = i, bestWeight = weight;
+    }
+    if (best == Default) break;
+    from = best;
+  }
+  return from;
+}
+// The grey ramp's step nearest a blend of the foreground over the background: the terminal's dim
+// is half way, and each notch an eighth nearer the foreground.
+inline short
+FaintStep(const Reported& r, int notches)
+{
+  const double f = std::min(0.875, 0.5 + 0.125 * notches);
+  const int fg = r[ReportedFg], bg = r[ReportedBg];
+  auto channel = [&](int shift) {
+    return (bg >> shift & 255) + f * ((fg >> shift & 255) - (bg >> shift & 255));
+  };
+  short best = Default;
+  double bestDistance = 0;
+  for (short i = 232; i <= 255; ++i)
+  {
+    double distance = 0;
+    for (int shift : { 16, 8, 0 })
+      distance += std::pow((r[i] >> shift & 255) - channel(shift), 2);
+    if (best == Default || distance < bestDistance) best = i, bestDistance = distance;
+  }
+  return best;
+}
 inline Surfaces
-ChooseSurfaces(const Reported& r, int colors = 256)
+ChooseSurfaces(const Reported& r, int colors = 256, const Steps& steps = {})
 {
   if (r[ReportedFg] < 0 || r[ReportedBg] < 0) return {};
-  if (colors >= 256 && GeneratedRamp(r))
+  const bool ramp = colors >= 256 && GeneratedRamp(r);
+  std::vector<short> candidates = { Black, BrightBlack, White, BrightWhite };
+  Surfaces s;
+  if (ramp)
   {
-    std::vector<short> ramp;
+    std::vector<short> greys;
     for (short i = 232; i <= 255; ++i)
-      ramp.push_back(i);
-    auto s = ChooseFrom(r, ramp, colors);
+      greys.push_back(i);
+    s = ChooseFrom(r, greys, colors);
     if (s.box != Default)
     {
+      candidates = greys;
       const short accent = ChooseAccent(r, colors);
       if (accent != Default) s.accent = accent;
-      return s;
     }
   }
-  return ChooseFrom(r, { Black, BrightBlack, White, BrightWhite }, colors);
+  if (s.box == Default) s = ChooseFrom(r, candidates, colors);
+  if (steps.cards > 0)
+  {
+    const bool accentIsLifted = s.accent == s.lifted;
+    // A step that lands the dialogs' fill on the selected row's fill would hide the selection: keep the box.
+    const short stepped = Further(r, candidates, s.box, steps.cards, colors);
+    if (stepped != s.accent || s.box == s.accent) s.box = stepped;
+    s.raised = Further(r, candidates, s.raised, steps.cards, colors);
+    s.lifted = Further(r, candidates, s.lifted, steps.cards, colors);
+    if (accentIsLifted) s.accent = s.lifted;
+  }
+  s.field = Further(r, candidates, s.box, steps.field, colors);
+  if (ramp && steps.muted > 0) s.faint = FaintStep(r, steps.muted);
+  return s;
 }
 } // namespace HarborTheme

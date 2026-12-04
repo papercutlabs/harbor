@@ -35,7 +35,7 @@ def check():
         with tempfile.TemporaryDirectory(prefix='harbor-composer-wheel-') as config:
             t = Terminal(cols=cols, rows=rows, config_dir=config)
             try:
-                t.picker('Saved Messages'); t.expect('Note 35:')
+                t.picker('Saved Messages'); t.expect('ideas.')
                 empty_y, empty = view(t)
                 assert len(empty) == 2, ('minimum height', t.text)
                 width = cols - (25 if cols >= 100 else 0) - 11

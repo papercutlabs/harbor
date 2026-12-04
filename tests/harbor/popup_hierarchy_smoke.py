@@ -90,7 +90,7 @@ if __name__ == '__main__':
     commands = Path(os.environ.get('TMPDIR', '/tmp')) / f'harbor-popup-{os.getpid()}'
     commands.write_text('\n'.join('\t'.join([label, 'Existing Desk view', sys.executable, '-c', 'pass'])
                                   for label in ['Everything', 'Quota']) + '\n')
-    options = [('Desk · Everything', 'Ctrl+X · e · Existing Desk view'), ('Desk · Quota', 'Ctrl+B · q · Existing Desk view'),
+    options = [('Everything', 'Ctrl+X · e · Existing Desk view'), ('Quota', 'Ctrl+B · q · Existing Desk view'),
                ('Search or pinned messages', ''), ('Chats', 'Ctrl+K'),
                ('Jump to latest messages', 'Ctrl+G')]
     try:
@@ -98,7 +98,7 @@ if __name__ == '__main__':
             t = Terminal(cols=cols, rows=rows, extra_env={'HARBOR_DESK_COMMANDS': str(commands)})
             try:
                 t.send(b'\x0f'); t.expect('│ Commands')
-                title, hint = expect_options(t, options, 'Desk · Everything')
+                title, hint = expect_options(t, options, 'Everything')
                 assert title != hint, f'{cols}x{rows}: description colour equals title colour'
                 t.send(b'\x1b[B'); t.send(b'\x1b[B')
                 expect_options(t, options, 'Search or pinned messages')
@@ -111,7 +111,7 @@ if __name__ == '__main__':
         t = Terminal(cols=48, rows=38, extra_env={'TERM': 'xterm', 'HARBOR_DESK_COMMANDS': str(commands)})
         try:
             t.send(b'\x0f'); t.expect('│ Commands')
-            expect_options(t, options, 'Desk · Everything', surfaces=False)
+            expect_options(t, options, 'Everything', surfaces=False)
             t.send(b'\x1b[B'); t.send(b'\x1b[B')
             expect_options(t, options, 'Search or pinned messages', surfaces=False)
             print('PASS xterm 8-colour fallback retains title/hint weights, indent and title-only selection marker')

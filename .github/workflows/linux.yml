@@ -45,7 +45,7 @@ jobs:
         py="$RUNNER_TEMP/harbor-smoke-venv/bin/python"
         "$py" -m pip install -r tests/harbor/requirements.txt
         scripts="reply_display_smoke reply_spacing_smoke appearance_smoke wheel_burst_smoke popup_hierarchy_smoke command_keys_smoke warm_host_protocol warm_handoff_smoke word_navigation_smoke session_check_smoke composer_rows_smoke cursor_click_smoke restart_all_smoke"
-        scripts="$scripts typing_smoke message_click_smoke picture_open_smoke preview_guard_smoke input_latency_smoke ui_identity_smoke"
+        scripts="$scripts typing_smoke message_click_smoke preview_guard_smoke input_latency_smoke ui_identity_smoke"
         scripts="$scripts shell_copy_smoke restart_generation_smoke command_menu_smoke"
         scripts="$scripts reply_click_smoke clear_draft_smoke right_click_anchor_smoke inline_photo_paste_smoke"
         scripts="$scripts draft_restore_smoke duet_draft_order_smoke composer_edit_smoke"

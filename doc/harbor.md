@@ -48,6 +48,8 @@ Harbor is the native Telegram TUI in this nchat fork. It shares nchat's Telegram
 | Press a message's buttons | Click a button; or Tab reaches the newest buttons (the selected message's while browsing), arrows or Tab move, Enter presses, Esc or typing returns to the draft |
 | Button key | Commands → Settings → Button key: Tab (default), Ctrl+N or Off |
 | Button ends | Commands → Settings → Button ends: Rounded (default) or Square |
+| Mention a group member | Type `@` in a group or forum topic; or the mention key. Type more of a name or username to filter, Up/Down choose, Tab or Enter inserts, Esc closes |
+| Mention key | Commands → Settings → Mention key: Ctrl+P (default), Ctrl+Y or Off |
 
 Telegram's inline buttons sit under their message in the bot's rows; buttons on older messages are drawn quieter.
 A callback button reads "…" until the bot answers, and the answer shows on the status line (wrapping onto the row
@@ -55,10 +57,39 @@ above it when it is long). Link and login buttons open as message links do, copy
 says on the status line what pressing it does or that Harbor cannot. Rounded ends use Powerline's half-circle glyphs,
 which Ghostty draws itself; pick Square in a terminal whose font lacks them.
 
-The button key offers no Option chord. An Option chord reaches Harbor only when the terminal sends Option as Alt:
+The `@` list shows the group's members whose display name, any word of it, or username begins with what follows
+the `@`, ignoring case. Choosing one inserts `@Name`, or `@[Name With Spaces]`, which is sent as a Telegram mention of
+that member by user id, so they are notified; the sent text shows their whole name. The list closes when a space
+leaves nothing matching, and Enter with no list sends as before. It lists up to 200 members, the first that Telegram
+returns for the group. A Harbor session older than 0.1.41 shows no list.
+
+The button key and the mention key offer no Option chord. An Option chord reaches Harbor only when the terminal sends Option as Alt:
 Ghostty's `macos-option-as-alt`, which Duet does not set, so Ghostty sends it only on the U.S. and U.S. International
 layouts and types a character on any other. Anyone who binds an Option key to Harbor sets `macos-option-as-alt` in
 their Ghostty config first.
+
+## Appearance file
+
+Every look setting lives in `harbor-appearance.json` in Harbor's configuration directory (`~/.config/harbor`, or
+the directory given with `-d`; Duet's live profile is `~/.duet-trial/harbor-live`). Harbor writes its JSON Schema
+beside it as `harbor-appearance.schema.json`, and the file names it in `"$schema"`; the schema describes every key
+and its allowed values. Values name choices, step sizes or theme palette entries (`"blue"`, `"bright-black"`,
+`"foreground"` or an index 0-255), never hex colours, so the terminal's theme supplies every colour. A missing key
+takes its default and a missing file is the default look: cards one step out from the background, no input field
+(no fill of its own and no outline) and muted text drawn in the theme's grey (`mutedText` level 1), because a
+terminal whose terminfo drops the dim attribute, such as Duet's, shows level 0 as ordinary text. A saved change appears in every open Harbor window at
+once. A value that is not allowed is refused on the status line, naming the key and what is allowed, and that key
+keeps its last good value. Choosing a setting in Commands → Settings rewrites the file with every key.
+Until the file exists, Harbor reads the `harbor-appearance` file earlier releases wrote.
+
+```json
+{
+  "$schema": "harbor-appearance.schema.json",
+  "cards": { "step": 1 },
+  "input": { "fillStep": 1, "outline": true, "outlineInk": "bright-black", "focusedOutlineInk": "blue" },
+  "mutedText": { "level": 1 }
+}
+```
 
 ## Formatting
 

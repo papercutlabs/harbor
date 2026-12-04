@@ -9,8 +9,10 @@
 #include "launchroute.h"
 #include "wire.h"
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 namespace
 {
@@ -30,6 +32,9 @@ struct DuetMessage
 {
   const char* sender;
   const char* text;
+  const char* reaction = nullptr; // reactions, space-separated, each with a count of 1
+  const char* file = nullptr;     // an attachment: a fixture file name, already downloaded
+  const char* mime = nullptr;
 };
 struct DuetChat
 {
@@ -60,8 +65,8 @@ DuetChats()
     } },
     { pcL, 421, "Papercut Labs", "Org Walk", 9, {
       { "kleya", "I moved the handoff example next to the rule it illustrates. I used an internal handoff so the example can stand on its own." },
-      { "self", "Give me the point where ownership changes." },
-      { "kleya", "Ownership changes when the receiving lead accepts the outcome and its conditions in writing." },
+      { "self", "Give me the point where ownership changes.", "👍" },
+      { "kleya", "Ownership changes when the receiving lead accepts the outcome and its conditions in writing.", "👀 👍 🎉 🙏 ✅" },
     } },
     { pcL, 712, "Papercut Labs", "Keys & Accounts", 38, {
       { "keys", "The account inventory now shows which quota figures were refreshed and which are still from the previous read." },
@@ -83,6 +88,7 @@ DuetChats()
     { pcL, 2, "Papercut Labs", "Lead A", 130, {
       { "leo", "The workspace checks are done. The newer build kept the draft during the switch." },
       { "self", "Attach the observation so the other device can be checked against it." },
+      { "leo", "Here it is.", nullptr, "switch-observation.md", "text/markdown" },
     } },
     { pcL, 3, "Papercut Labs", "Lead B", 980, {
       { "asha", "The two panes can take different assignments now." },
@@ -180,7 +186,10 @@ HarborDemo::Seed()
         for (size_t i = 0; i < chat.messages.size(); ++i)
         {
           const auto& message = chat.messages[i];
-          add(id, message.sender, message.text, 0);
+          add(id, message.sender, message.text, 0, message.file ? message.file : "", message.mime ? message.mime : "");
+          std::istringstream emoji(message.reaction ? message.reaction : "");
+          for (std::string one; emoji >> one;)
+            m_Messages[id].back().reactions.emojiCounts[one] = 1;
           const auto age = chat.minutesAgo + int64_t(chat.messages.size() - i - 1) * 3;
           m_Messages[id].back().timeSent = now - age * 60000;
         }
@@ -948,6 +957,32 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
         edited->chatMessages = { *it };
         Emit(edited);
       }
+      break;
+    }
+    case GetGroupMembersRequestType:
+    {
+      // Groups and forum topics list the same members; a private chat lists none.
+      auto r = std::static_pointer_cast<GetGroupMembersRequest>(request);
+      auto n = std::make_shared<NewGroupMembersNotify>(m_Id);
+      n->requestId = r->requestId;
+      n->chatId = r->chatId;
+      const auto duet = DuetChats();
+      const bool group = r->chatId.find('#') != std::string::npos || r->chatId == "studio" || r->chatId == "hive" ||
+                         std::any_of(duet.begin(), duet.end(), [&](const DuetChat& c) { return c.Id() == r->chatId; });
+      if (group)
+        for (const auto& member : std::vector<std::array<const char*, 3>>{
+               { "kleya", "Kleya", "kleya" }, { "doug", "Doug", "doug_secretary" }, { "amelia", "Amelia Tan", "amelia" },
+               { "ambrose", "Ambrose Lee", "" }, { "leo", "Leo Marsh", "leo" }, { "asha", "Asha", "" },
+               { "self", "You", "" } })
+        {
+          ContactInfo c;
+          c.id = member[0];
+          c.name = member[1];
+          c.isSelf = c.id == "self";
+          if (*member[2]) n->usernames[c.id] = member[2];
+          n->contactInfos.push_back(c);
+        }
+      Emit(n);
       break;
     }
     case SendReactionRequestType:

@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-word-navigation-') as directory:
         reset(t, 'one two three')
         t.send(b'\x1bb')
         t.send(b'\x0f')
-        t.expect('Desk · Words')
+        t.expect('Words')
         t.send(b'\x1bb\x1bf')  # Commands ignores composer movement and still selects the same entry.
         t.send(b'\r')
         t.expect('WORD VIEW')
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-word-navigation-') as directory:
                    if not row.startswith('active ') and row.split(' ')[1].lower() == 'one two three'.encode().hex())
         assert row[2] == '8', row
         t.send(b'\r')
-        t.expect('Back from Desk')
+        t.expect_gone('WORD VIEW')
         t.send('|')
         composer(t, 'one two |three')
         t.send(b'\x1bf')

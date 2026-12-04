@@ -68,7 +68,7 @@ class HarborStream(pyte.ByteStream):
     events = pyte.ByteStream.events | {'scroll_up', 'scroll_down'}
 
 class Terminal:
-    def __init__(self, cols=56, rows=38, config_dir=None, extra_env=None, executable=None, args=None):
+    def __init__(self, cols=56, rows=38, config_dir=None, extra_env=None, executable=None, args=None, ready='Ctrl+/'):
         self.dir = tempfile.TemporaryDirectory(prefix='harbor-native-') if config_dir is None else None
         self.config = str(config_dir) if config_dir is not None else self.dir.name + '/config'
         self.cols, self.rows = cols, rows
@@ -91,7 +91,7 @@ class Terminal:
             exe = Path(executable or os.environ.get('HARBOR_EXECUTABLE', ROOT/'build-harbor/bin/harbor'))
             os.execv(str(exe), [str(exe), '--demo', '-d', self.config] + list(args or []))
         os.close(slave)
-        try: self.expect('Ctrl+/', timeout=10)
+        try: self.expect(ready, timeout=10)
         except Exception:
             self.close()
             raise
@@ -156,6 +156,11 @@ class Terminal:
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
         assert text in self.text, f'Missing {text!r}:\n{self.text}'
+    def expect_gone(self, text, timeout=3):
+        # A command's screen gives way to Harbor's own on return; nothing announces it.
+        end=time.monotonic()+timeout
+        while text in self.text and time.monotonic()<end: self.pump(.1)
+        assert text not in self.text, f'Still showing {text!r}:\n{self.text}'
     def clear_draft(self, lines=1):
         # Clear independently of display-row wrapping and the line-delete behavior under test.
         self.send(b'\x05')

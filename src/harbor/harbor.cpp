@@ -315,6 +315,14 @@ Expand(std::string p)
   }
   return p;
 }
+// A path under the home folder as the reader writes it: ~/Downloads/x.pdf.
+std::string
+Tilde(const std::string& p)
+{
+  const char* h = getenv("HOME");
+  const std::string home = h && *h ? std::string(h) + "/" : "";
+  return !home.empty() && p.rfind(home, 0) == 0 ? "~/" + p.substr(home.size()) : p;
+}
 std::string
 Type(const std::string& path)
 {
@@ -457,6 +465,7 @@ Harbor::Init()
   // SetSession selects the view slot before Init; classic Harbor keeps slot 0.
   if (!m_Picker.Hosted()) LoadState();
   LoadAppearance();
+  StartAppearance();
   if (!m_InitialChat.empty())
   {
     m_RestoreChat.clear();
@@ -522,6 +531,10 @@ Harbor::ApplyTheme()
     const auto r = Resolve(Role(role), surfaces, COLORS);
     init_pair(role, r.fg, r.bg);
   }
+  // Inks the appearance file chooses; an eight-colour terminal shows a bright one as normal.
+  for (const auto& [role, ink] : { std::pair<int, short>{ Title, m_Look.titleInk }, { FieldEdge, m_Look.outlineInk },
+                                   { FieldEdgeFocused, m_Look.focusedOutlineInk } })
+    init_pair(role, ink >= COLORS ? (ink < 16 ? short(ink - 8) : short(-1)) : ink, Resolve(Role(role), surfaces, COLORS).bg);
 }
 void
 Harbor::ThemeReport(int code, int rgb)
@@ -529,7 +542,7 @@ Harbor::ThemeReport(int code, int rgb)
   if (code < 0 || code >= int(m_Reported.size())) return;
   m_Reported[code] = rgb;
   if (code != ReportedBg) return;
-  const auto surfaces = ChooseSurfaces(m_Reported, COLORS);
+  const auto surfaces = ChooseSurfaces(m_Reported, COLORS, m_Look.steps);
   if (surfaces == m_Surfaces) return;
   m_Surfaces = surfaces;
   m_Dirty.rows = true; // inline buttons are spaced by whether their fill differs from the panel's
@@ -729,6 +742,7 @@ Harbor::Run()
     TryRestartAll();
     if (!m_Running) break;
     PollUiControl();
+    if (m_AppearanceWatch.Changed()) LoadAppearance();
     TryOpenPictures();
     if (!m_MouseDown)
       ProcessEvents();
@@ -921,6 +935,24 @@ Harbor::LoadState()
       catch (...) { }
       continue;
     }
+    if (line.rfind("saved ", 0) == 0)
+    {
+      std::istringstream row(line.substr(6));
+      std::string key, id, path;
+      try
+      {
+        if (row >> key)
+        {
+          // A copy moved or deleted since is forgotten; its row offers saving again.
+          auto& files = m_SavedStates[StrUtil::StrFromHex(key)].savedFiles;
+          files.clear();
+          while (row >> id >> path)
+            if (File(StrUtil::StrFromHex(path))) files[StrUtil::StrFromHex(id)] = StrUtil::StrFromHex(path);
+        }
+      }
+      catch (...) { }
+      continue;
+    }
     if (line.rfind("browse ", 0) == 0)
     {
       std::istringstream row(line.substr(7));
@@ -1009,6 +1041,7 @@ Harbor::SaveState(bool force)
     saved.recovery = c.second.recovery;
     saved.draft = c.second.draft;
     saved.draftImages = c.second.draftImages;
+    saved.savedFiles = c.second.savedFiles;
     saved.cursor = c.second.cursor;
     saved.cursorAtRowEnd = c.second.cursorAtRowEnd;
     saved.unseen = c.second.unseen;
@@ -1089,6 +1122,13 @@ Harbor::SaveState(bool force)
     {
       out << "images " << StrUtil::StrToHex(item.first);
       for (const auto& image : c.draftImages) out << ' ' << StrUtil::StrToHex(image);
+      out << '\n';
+    }
+    // Saved copies follow it too, on every save: a file in Downloads outlasts any restart.
+    if (!c.savedFiles.empty())
+    {
+      out << "saved " << StrUtil::StrToHex(item.first);
+      for (const auto& file : c.savedFiles) out << ' ' << StrUtil::StrToHex(file.first) << ' ' << StrUtil::StrToHex(file.second);
       out << '\n';
     }
     for (const auto& message : c.recovery)
@@ -1342,6 +1382,33 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       }
       break;
     }
+    case NewGroupMembersNotifyType:
+    {
+      auto n = std::static_pointer_cast<NewGroupMembersNotify>(e);
+      std::vector<HarborMention::Member> members;
+      for (const auto& contact : n->contactInfos)
+      {
+        if (contact.isSelf || contact.name.empty())
+          continue;
+        auto username = n->usernames.find(contact.id);
+        members.push_back({ contact.id, W(contact.name), username == n->usernames.end() ? L"" : W(username->second) });
+      }
+      const auto key = Key(p, n->chatId);
+      auto& names = m_MemberNames[key];
+      names.clear();
+      int content = 0;
+      for (const auto& member : members)
+      {
+        names[S(member.name)] = member.id;
+        content = std::max(content, Width(member.name) +
+                                      (member.username.empty() ? 0 : 2 + Width(L"@" + member.username)));
+      }
+      m_MemberContent[key] = content;
+      m_Members[key] = std::move(members);
+      ++m_MembersRev;
+      m_Dirty.value = true; // the suggestion list redraws; message rows keep their layout
+      break;
+    }
     case NewContactsNotifyType:
     {
       auto n = std::static_pointer_cast<NewContactsNotify>(e);
@@ -1565,6 +1632,9 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       const auto save = c.picturesToSave.find(n->msgId);
       const bool savePicture = save != c.picturesToSave.end() && save->second == file.fileId;
       if (savePicture) c.picturesToSave.erase(save);
+      const auto pending = c.filesToSave.find(n->msgId);
+      const bool saveFile = pending != c.filesToSave.end() && pending->second == file.fileId;
+      if (saveFile) c.filesToSave.erase(pending);
       auto it = c.messages.find(n->msgId);
       if (it != c.messages.end() && !it->second.isDeleted)
       {
@@ -1595,6 +1665,14 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
             Notify("Could not download the picture");
         }
         else if (n->downloadFileAction == DownloadFileActionSave)
+        {
+          if (ready)
+            SaveAttachment(p, n->chatId, n->msgId);
+          else
+            Notify("Could not download the attachment");
+        }
+        // A row clicked during a download Harbor started for another reason saves now, with no second click.
+        if (saveFile && !savePicture && n->downloadFileAction != DownloadFileActionSave)
         {
           if (ready)
             SaveAttachment(p, n->chatId, n->msgId);
@@ -1803,6 +1881,23 @@ Harbor::Fill(int y, int x, int width, int color)
 {
   Text(y, x, width, L"", color);
 }
+// The composer's outline: one-eighth blocks along the inside of its filled rows, so the line sits
+// on the fill's own edge. Blue while the pane has the keyboard, the theme's bright black otherwise.
+void
+Harbor::DrawFieldEdge(int y, int x, int width, int height)
+{
+  if (width < 2 || height < 2) return;
+  const int role = m_Focused ? FieldEdgeFocused : FieldEdge;
+  const std::wstring top = L"\U0001FB7D" + std::wstring(width - 2, L'▔') + L"\U0001FB7E",
+                     bottom = L"\U0001FB7C" + std::wstring(width - 2, L'▁') + L"\U0001FB7F";
+  Text(y, x, width, top, role);
+  for (int row = 1; row < height - 1; ++row)
+  {
+    Text(y + row, x, 1, L"▏", role);
+    Text(y + row, x + width - 1, 1, L"▕", role);
+  }
+  Text(y + height - 1, x, width, bottom, role);
+}
 
 void
 Harbor::BuildRows()
@@ -1923,9 +2018,11 @@ Harbor::BuildRows()
       auto label = symbol + FileUtil::BaseName(f.filePath);
       if (f.fileStatus == FileStatusDownloading)
         label += " · downloading";
+      else if (!SavedCopy(*c, id).empty())
+        label += " · Show in Finder";
       else if (f.fileStatus != FileStatusDownloaded)
         label += " · click to download";
-      if (f.fileStatus == FileStatusDownloaded)
+      else
         label += " · click to save";
       Row attachment{ W(label), id, m.isOutgoing, false };
       attachment.attachment = true;
@@ -1948,17 +2045,23 @@ Harbor::BuildRows()
                            false });
       }
     }
-    if (!m.reactions.emojiCounts.empty())
-    {
-      std::string value;
-      for (auto& r : m.reactions.emojiCounts)
-        value += r.first + " " + std::to_string(r.second) + " ";
-      m_Rows.push_back({ W(value), id, m.isOutgoing, false });
-    }
-    if (m_TimestampPosition == 1)
+    // One blank row inside the card, then the reactions on the left of the time's row (Teren, Docket
+    // pk-o0Ew67Js3GxR). Reactions that do not fit beside the time, or a time at the top, take their own rows.
+    std::wstring reactions;
+    for (auto& r : m.reactions.emojiCounts)
+      reactions += (reactions.empty() ? L"" : L" ") + W(r.first + " " + std::to_string(r.second));
+    const bool bottom = m_TimestampPosition == 1;
+    if (bottom || !reactions.empty())
+      m_Rows.push_back({ L"", id, m.isOutgoing, false });
+    const bool beside = bottom && Width(reactions) + 2 + Width(right) <= width;
+    if (!reactions.empty() && !beside)
+      for (const auto& line : Layout(reactions, width).lines)
+        m_Rows.push_back({ line, id, m.isOutgoing, false });
+    if (bottom)
     {
       Row stamp{ W(time), id, m.isOutgoing, false };
       stamp.timestamp = true;
+      if (beside) stamp.reactions = reactions;
       m_Rows.push_back(std::move(stamp));
     }
     m_Rows.push_back({ L"", id, m.isOutgoing, false });
@@ -2036,6 +2139,7 @@ Harbor::Draw()
   int textWidth = std::max(1, m_MainW - 11);
   auto draftLayout = Layout(c ? c->draft : L"", textWidth);
   auto& draftLines = draftLayout.lines;
+  const auto& mentions = MentionMatches();
   m_ComposerRows = std::min(std::max(2, std::min(5, m_H / 4)), std::max(2, int(draftLines.size())));
   m_ComposerY = m_H - 4 - m_ComposerRows;
   const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
@@ -2076,7 +2180,7 @@ Harbor::Draw()
   // the title dims while the pane does not have the keyboard.
   std::wstring title = c ? W(c->name) : (m_DeskParked ? L"No chat" : L"Connecting…");
   const char* paneLabel = getenv("DUET_PANE_LABEL");
-  if (paneLabel && *paneLabel) title = W(paneLabel) + L" · " + title;
+  if (m_Look.paneLabel && paneLabel && *paneLabel) title = W(paneLabel) + L" · " + title;
   Text(chatY, m_MainX + 2, m_MainW - 4 - titleHint, title, m_Focused ? Title : TitleUnfocused, m_Focused);
   const std::wstring connection = !m_AuthOwner.empty()  ? L"● authenticating"
                                   : m_Connected.empty() ? L"○ connecting"
@@ -2300,6 +2404,8 @@ Harbor::Draw()
           col += Width(row.text[j]);
         }
       }
+      if (row.timestamp && !row.reactions.empty())
+        Text(y, x + 2, std::min(w - 4, Width(row.reactions)), row.reactions, color);
       if (row.timestamp)
         Text(y, x + w - 2 - std::min(w - 4, Width(row.text)), std::min(w - 4, Width(row.text)),
              row.text, selected ? SelectedMetadata : m_MessageAppearance == 1 ? Muted : row.sent ? MetadataOut : Metadata);
@@ -2407,7 +2513,7 @@ Harbor::Draw()
            Accent);
     if (draftImages && !thumbnails) DrawDraftImages(*c, m_ComposerY - 1);
     for (int row = 0; row < m_ComposerRows + 2; ++row)
-      Fill(m_ComposerY + row, m_MainX + 2, m_MainW - 4, Surface);
+      Fill(m_ComposerY + row, m_MainX + 2, m_MainW - 4, Field);
     if (thumbnails && m_Menu.empty())
       DrawDraftThumbnails(*c, thumbnailRows ? attachmentBottom - thumbnailRows : m_ComposerY,
                           std::max(1, thumbnailRows));
@@ -2420,9 +2526,10 @@ Harbor::Draw()
       if (point.row >= m_ComposerFirstLine + m_ComposerRows)
         m_ComposerFirstLine = point.row - m_ComposerRows + 1;
     }
-    Text(m_ComposerY + 1, m_MainX + 4, 2, L"›", Surface);
+    Text(m_ComposerY + 1, m_MainX + 4, 2, L"›", Field);
     for (int i = 0; i < m_ComposerRows && m_ComposerFirstLine + i < int(draftLines.size()); i++)
-      Text(m_ComposerY + 1 + i, m_MainX + 6, textWidth, draftLines[m_ComposerFirstLine + i], Surface);
+      Text(m_ComposerY + 1 + i, m_MainX + 6, textWidth, draftLines[m_ComposerFirstLine + i], Field);
+    if (m_Look.outline) DrawFieldEdge(m_ComposerY, m_MainX + 2, m_MainW - 4, m_ComposerRows + 2);
   }
   else
   {
@@ -2431,6 +2538,8 @@ Harbor::Draw()
   }
   if (m_ButtonFocus.on)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"BUTTONS · ← → move · Enter presses · Esc", Muted);
+  else if (!mentions.empty())
+    Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MENTION · ↑↓ · Tab inserts · Esc", Muted);
   else if (m_Browse)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MESSAGES · ↑↓ · Enter", Muted);
   {
@@ -2447,6 +2556,7 @@ Harbor::Draw()
       case 6: y = m_ComposerY + 1; if (typing) hint = L"Ctrl+/"; x = m_W - Width(hint) - 3; break;
       case 7: y = m_ComposerY + 1; hint = L"Ctrl+/"; x = m_W - 9; break;
       case 8: y = stripHeight; x = m_MainX + 2; break;
+      case 9: hint.clear(); break;
     }
     // Prompt-side hints use only empty cells after the current draft, never cover typed text.
     if ((m_CommandHint == 6 || m_CommandHint == 7) && typing &&
@@ -2457,7 +2567,7 @@ Harbor::Draw()
     {
       x = std::max(m_MainX + 2, x);
       Text(y, x, std::min(Width(hint), m_W - x - 1), hint,
-           (m_CommandHint == 4 || m_CommandHint == 6 || m_CommandHint == 7) ? Surface : Muted);
+           (m_CommandHint == 4 || m_CommandHint == 6 || m_CommandHint == 7) ? Field : Muted);
       m_Hits.push_back({ y, x, std::min(Width(hint), m_W - x - 1), "commands", "" });
     }
   }
@@ -2466,7 +2576,7 @@ Harbor::Draw()
     // when no hint is there, and ends in "…" past those two lines or when a hint holds that row.
     const int w = std::max(1, m_MainW - 4);
     const auto status = W(m_Status);
-    const bool hintRow = m_ButtonFocus.on || m_Browse || m_CommandHint == 5 ||
+    const bool hintRow = m_ButtonFocus.on || !mentions.empty() || m_Browse || m_CommandHint == 5 ||
                          (c && !c->follow && c->scroll + std::max(1, m_Bottom - m_Top) < int(m_Rows.size()) - 2);
     const auto layout = Width(status) > w && !hintRow ? Layout(status, w) : TextLayout{};
     if (layout.lines.size() >= 2 && !layout.sources[1].empty())
@@ -2507,6 +2617,13 @@ Harbor::Draw()
   // Paint fixed chrome before the active input positions its terminal cursor.
   for (int row = 0; row < stripHeight; ++row)
     Text(row, 0, m_W, m_DeskStrip.Rows()[row], Muted);
+  if (!mentions.empty())
+  {
+    // The list sits on the row above the "@", its names starting under it.
+    auto at = CursorPoint(draftLayout, m_Mention.at, false);
+    const int row = at.row - m_ComposerFirstLine;
+    DrawMention(mentions, m_ComposerY + 1 + std::clamp(row, 0, m_ComposerRows - 1), m_MainX + 6 + at.col);
+  }
   if (!m_Menu.empty())
     DrawMenu();
   if (c && m_Menu.empty() && !m_Browse)
@@ -2613,6 +2730,8 @@ Harbor::Insert(const std::wstring& text)
   c->cursor += text.size();
   m_Browse = false;
   m_Dirty = true;
+  if (text == L"@")
+    OpenMention();
 }
 void
 Harbor::EditKey(wint_t k)
@@ -2821,6 +2940,9 @@ Harbor::Send()
   }
   m.text = S(c->draft);
   m.richText.clear();
+  m.mentions.clear();
+  if (auto names = m_MemberNames.find(m_Current); names != m_MemberNames.end())
+    m.mentions = HarborMention::Parse(m.text, names->second);
   m.quotedId = c->reply;
   m.quotedChatId = c->id;
   if (!c->reply.empty())
@@ -3090,48 +3212,96 @@ Harbor::UpdatePrompt()
                 { "Later", "", [this] { CloseMenu(); } } };
   m_Dirty = true;
 }
-// Appearance preferences are shared by this configuration's windows, separate from drafts.
+// Appearance preferences are shared by this configuration's windows, separate from drafts. They live
+// in harbor-appearance.json (see appearance.h); a saved change reaches every window through Watch.
+// Until that file exists, the key/value file harbor-appearance that earlier releases wrote is read.
 void
 Harbor::LoadAppearance()
 {
-  std::ifstream in(FileUtil::GetApplicationDir() + "/harbor-appearance");
-  std::string key;
-  int value;
-  while (in >> key >> value)
+  const auto directory = FileUtil::GetApplicationDir();
+  const auto path = directory + "/" + HarborAppearance::FileName;
+  std::string text;
+  const bool json = FileUtil::Exists(path);
+  if (json) text = FileUtil::ReadFile(path);
+  else text = "legacy\n" + FileUtil::ReadFile(directory + "/harbor-appearance");
+  if (text == m_AppearanceText) return;
+  m_AppearanceText = text;
+  std::vector<std::string> errors;
+  HarborAppearance::Look look;
+  if (json)
+    look = HarborAppearance::Parse(text, m_Look, errors);
+  else
   {
-    if (key == "quote" && value >= 0 && value < 3) m_QuoteAppearance = value;
-    if (key == "quote_length" && value >= 0 && value < 2) m_QuoteLength = value;
-    if (key == "messages" && value >= 0 && value < 2) m_MessageAppearance = value;
-    if (key == "timestamp" && value >= 0 && value < 2) m_TimestampPosition = value;
-    if (key == "commands" && value >= 0 && value < 9) m_CommandHint = value;
-    if (key == "buttons" && value >= 0 && value < 3) m_ButtonKey = value;
-    if (key == "button_ends" && value >= 0 && value < 2) m_ButtonEnds = value;
+    std::istringstream in(text.substr(7));
+    std::string key;
+    int value;
+    while (in >> key >> value)
+    {
+      if (key == "quote" && value >= 0 && value < 3) look.quote = value;
+      if (key == "quote_length" && value >= 0 && value < 2) look.quoteLength = value;
+      if (key == "messages" && value >= 0 && value < 2) look.messages = value;
+      if (key == "timestamp" && value >= 0 && value < 2) look.timestamp = value;
+      if (key == "commands" && value >= 0 && value < 10) look.commands = value;
+      if (key == "buttons" && value >= 0 && value < 3) look.buttonKey = value;
+      if (key == "button_ends" && value >= 0 && value < 2) look.buttonEnds = value;
+      if (key == "mention_key" && value >= 0 && value < 3) look.mentionKey = value;
+    }
   }
+  m_Look = look;
+  m_QuoteAppearance = look.quote, m_QuoteLength = look.quoteLength, m_MessageAppearance = look.messages;
+  m_TimestampPosition = look.timestamp, m_SavedCommandHint = look.commands, m_ButtonKey = look.buttonKey;
+  m_ButtonEnds = look.buttonEnds, m_MentionKey = look.mentionKey;
+  // A host that names each window's header itself (Duet) turns the hint off for its own windows only;
+  // the saved choice is kept, and saved again, for every other window of this configuration.
+  const char* hint = getenv("HARBOR_COMMANDS_HINT");
+  m_CommandHint = hint && std::string(hint) == "off" ? 9 : m_SavedCommandHint;
+  if (!errors.empty())
+    Notify(errors.front() + (errors.size() > 1 ? " (" + std::to_string(errors.size() - 1) + " more)" : ""));
+  if (!m_Ready) return;
+  if (m_Reported[ReportedBg] >= 0) ThemeReport(ReportedBg, m_Reported[ReportedBg]);
+  ApplyTheme();
+  m_Dirty = true;
 }
+// Harbor's own menu writes every key; the schema it names is written beside it at start.
 bool
 Harbor::SaveAppearance()
 {
-  const auto path = FileUtil::GetApplicationDir() + "/harbor-appearance";
+  m_Look.quote = m_QuoteAppearance, m_Look.quoteLength = m_QuoteLength, m_Look.messages = m_MessageAppearance;
+  m_Look.timestamp = m_TimestampPosition, m_Look.commands = m_SavedCommandHint, m_Look.buttonKey = m_ButtonKey;
+  m_Look.buttonEnds = m_ButtonEnds, m_Look.mentionKey = m_MentionKey;
+  const auto text = HarborAppearance::Write(m_Look);
+  if (!WritePrivate(FileUtil::GetApplicationDir() + "/" + HarborAppearance::FileName, text))
+  { Notify("Could not save appearance settings"); return false; }
+  m_AppearanceText = text;
+  return true;
+}
+bool
+Harbor::WritePrivate(const std::string& path, const std::string& text)
+{
   const auto temporary = path + "." + std::to_string(getpid());
   std::ofstream out(temporary, std::ios::trunc);
-  out << "quote " << m_QuoteAppearance << "\nquote_length " << m_QuoteLength << "\nmessages " << m_MessageAppearance
-      << "\ntimestamp " << m_TimestampPosition << "\ncommands " << m_CommandHint
-      << "\nbuttons " << m_ButtonKey << "\nbutton_ends " << m_ButtonEnds << "\n";
+  out << text;
   out.close();
-  if (!out || rename(temporary.c_str(), path.c_str()) != 0)
-  { unlink(temporary.c_str()); Notify("Could not save appearance settings"); return false; }
-  chmod(path.c_str(), 0600);
+  if (!out || chmod(temporary.c_str(), 0600) != 0 || rename(temporary.c_str(), path.c_str()) != 0)
+  { unlink(temporary.c_str()); return false; }
   return true;
+}
+void
+Harbor::StartAppearance()
+{
+  const auto directory = FileUtil::GetApplicationDir();
+  const auto schema = directory + "/" + HarborAppearance::SchemaName;
+  if (FileUtil::ReadFile(schema) != HarborAppearance::Schema) WritePrivate(schema, HarborAppearance::Schema);
+  m_AppearanceWatch.Start(directory);
 }
 void
 Harbor::Settings()
 {
-  LoadAppearance();
   m_Menu = "settings";
   m_Filter.clear(); m_Option = 0; m_MenuOffset = 0;
   const std::vector<std::string> quotes = { "Plain", "Left rule", "Shaded" };
   const std::vector<std::string> hints = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left",
-    "Empty prompt", "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat" };
+    "Empty prompt", "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat", "Off" };
   m_Options = {
     { "Quoted replies", quotes[m_QuoteAppearance], [this] { AppearanceChoices("quote"); } },
     { "Quote length", m_QuoteLength ? "Full quote" : "Single line", [this] { AppearanceChoices("quote_length"); } },
@@ -3140,8 +3310,11 @@ Harbor::Settings()
     { "Commands hint", hints[m_CommandHint], [this] { AppearanceChoices("commands"); } },
     { "Button key", ButtonKeys()[m_ButtonKey], [this] { AppearanceChoices("buttons"); } },
     { "Button ends", m_ButtonEnds ? "Square" : "Rounded", [this] { AppearanceChoices("button_ends"); } },
-    { "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } }
+    { "Mention key", MentionKeys()[m_MentionKey], [this] { AppearanceChoices("mention_key"); } },
   };
+  // Inside Duet (which sets DUET_HARBOR_CATALOGUE) Harbor ships in the app bundle and Duet's updater replaces it.
+  if (!getenv("DUET_HARBOR_CATALOGUE"))
+    m_Options.push_back({ "Update all windows", "Keep chats and drafts", [this] { UpdateAll(); } });
   m_Dirty = true;
 }
 void
@@ -3156,10 +3329,11 @@ Harbor::AppearanceChoices(const std::string& field)
   if (field == "timestamp") { labels = { "Top right", "Bottom right" }; selected = m_TimestampPosition; }
   if (field == "buttons") { labels = ButtonKeys(); selected = m_ButtonKey; }
   if (field == "button_ends") { labels = { "Rounded", "Square" }; selected = m_ButtonEnds; }
+  if (field == "mention_key") { labels = MentionKeys(); selected = m_MentionKey; }
   if (field == "commands")
   {
     labels = { "Chat title", "Composer divider", "Above prompt right", "Above prompt left", "Empty prompt",
-      "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat" };
+      "Footer keycap", "Contracts while typing", "Prompt key only", "Between quota and chat", "Off" };
     selected = m_CommandHint;
   }
   for (size_t i = 0; i < labels.size(); ++i)
@@ -3168,9 +3342,10 @@ Harbor::AppearanceChoices(const std::string& field)
       if (field == "quote_length") m_QuoteLength = i;
       if (field == "messages") m_MessageAppearance = i;
       if (field == "timestamp") m_TimestampPosition = i;
-      if (field == "commands") m_CommandHint = i;
+      if (field == "commands") m_CommandHint = m_SavedCommandHint = i;
       if (field == "buttons") m_ButtonKey = i;
       if (field == "button_ends") m_ButtonEnds = i;
+      if (field == "mention_key") m_MentionKey = i;
       SaveAppearance(); CloseMenu();
     } });
   m_Dirty = true;
@@ -3258,6 +3433,10 @@ Harbor::Help()
   m_Options = {
     { "Compose", "Enter sends · Shift+Enter / Ctrl+J newline", [this] { CloseMenu(); } },
     { "Clear chat draft", "Ctrl+C", [this] { CloseMenu(); } },
+    { "Mention a group member",
+      "Type @ · " + (m_MentionKey < 2 ? MentionKeys()[m_MentionKey] + " lists members · " : std::string()) +
+        "↑↓ · Tab or Enter inserts",
+      [this] { CloseMenu(); } },
     { "Commands", "Ctrl+O / Ctrl+/ · / is literal text", [this] { CloseMenu(); } },
     UsesNativeDuetPicker()
       ? Option{ "Latest messages", "Ctrl+G", [this] { CloseMenu(); } }
@@ -3296,7 +3475,7 @@ Harbor::About()
   m_Options = {
     { "Harbor", HarborUpdate::Version(), [this] { CloseMenu(); } },
     { "Harbor revision", SysUtil::GetBuildGitSha(), [this] { CloseMenu(); } },
-    { "Serving Desk revision", revision, [this] { CloseMenu(); } }
+    { "Commands revision", revision, [this] { CloseMenu(); } }
   };
   m_Dirty = true;
 }
@@ -3332,12 +3511,13 @@ Harbor::DeskOptions(bool help)
     if ((fields[0] == "Desk keys…") != help) continue;
     std::vector<std::string> argv(fields.begin() + 2, fields.end());
     const std::string shortcut = fields[0] == "Everything" ? "Ctrl+X · e · " : fields[0] == "Quota" ? "Ctrl+B · q · " : fields[0] == "Focus" ? "f · " : "";
-    options.push_back({ "Desk · " + fields[0], shortcut + fields[1], [this, argv, label = fields[0]]
+    // The commands file names each entry; Harbor shows the name as written, with no prefix.
+    options.push_back({ fields[0], shortcut + fields[1], [this, argv, label = fields[0]]
                         {
                           CloseMenu();
                           if (DeskHandoff(argv) && label == "Focus")
                             for (const auto& option : DeskOptions())
-                              if (option.label == "Desk · Focus")
+                              if (option.label == "Focus")
                                 Notify(option.hint);
                         } });
   }
@@ -3459,7 +3639,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
     restore();
     m_InDeskView = false;
     if (m_ControlPending) { BeginUiRoute(); return false; }
-    Notify(prepared == HarborDeskHost::Prepared::Cancelled ? "Desk opening cancelled · draft kept" : "Desk could not prepare · " + (m_DeskHost.Diagnostics().empty() ? m_DeskHost.Error() : "see <config>/" + m_DeskHost.DiagnosticName()));
+    Notify(prepared == HarborDeskHost::Prepared::Cancelled ? "Command cancelled · draft kept" : "The command could not prepare · " + (m_DeskHost.Diagnostics().empty() ? m_DeskHost.Error() : "see <config>/" + m_DeskHost.DiagnosticName()));
     return false;
   }
   SaveState();
@@ -3490,7 +3670,7 @@ Harbor::WarmDeskHandoff(const std::vector<std::string>& argv)
   clearok(stdscr, TRUE); m_Dirty = true; m_MouseDown = false; m_Title.clear(); // Desk may have retitled the terminal
   m_InDeskView = false;
   if (m_ControlPending) BeginUiRoute();
-  else Notify(ok ? "Back from Desk" : "Desk ended unexpectedly · see <config>/" + m_DeskHost.DiagnosticName());
+  else if (!ok) Notify("The command ended unexpectedly · see <config>/" + m_DeskHost.DiagnosticName());
   return ok;
 }
 bool
@@ -3553,20 +3733,18 @@ Harbor::DeskHandoff(const std::vector<std::string>& argv)
   // A failed Desk child's own error text is still on screen; keep it readable until a key, then repaint.
   // A signal (Ctrl+C) or an ordinary exit returns at once. Ctrl+C during the pause is still ignored here.
   if (spawned != 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0))
-    DeskFailurePause(spawned != 0 ? "Desk could not start: " + std::string(strerror(spawned))
-                                  : "Desk exited " + std::to_string(WEXITSTATUS(status)));
+    DeskFailurePause(spawned != 0 ? "The command could not start: " + std::string(strerror(spawned))
+                                  : "The command exited " + std::to_string(WEXITSTATUS(status)));
   sigaction(SIGINT, &oldInt, nullptr);
   sigaction(SIGQUIT, &oldQuit, nullptr);
   sigaction(SIGTSTP, &oldTstp, nullptr);
   ResumeTerminal();
   if (spawned != 0)
-    Notify("Desk could not start: " + std::string(strerror(spawned)));
+    Notify("The command could not start: " + std::string(strerror(spawned)));
   else if (WIFSIGNALED(status))
-    Notify("Desk interrupted (signal " + std::to_string(WTERMSIG(status)) + ") · draft kept");
+    Notify("The command was interrupted (signal " + std::to_string(WTERMSIG(status)) + ") · draft kept");
   else if (WEXITSTATUS(status) != 0)
-    Notify("Desk exited " + std::to_string(WEXITSTATUS(status)) + " · draft kept");
-  else
-    Notify("Back from Desk");
+    Notify("The command exited " + std::to_string(WEXITSTATUS(status)) + " · draft kept");
   m_Title.clear(); // the Desk view may have retitled this terminal
   return spawned == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
@@ -3665,6 +3843,15 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                             CloseMenu();
                             OpenAttachment(m_Chats[key].profile, m_Chats[key].id, id, true);
                           } });
+  // Enter on a message with a saved attachment offers the same Finder step as a click on its row.
+  if (const auto copy = message.fileInfo.empty() ? std::string() : SavedCopy(*c, id); !copy.empty())
+    m_Options.push_back({ "Show in Finder",
+                          Tilde(copy),
+                          [this, copy]
+                          {
+                            CloseMenu();
+                            ShowInFinder(copy);
+                          } });
   if (!message.fileInfo.empty() && m_Media->Playing())
   {
     const auto attachment = ProtocolUtil::FileInfoFromHex(message.fileInfo);
@@ -3741,7 +3928,8 @@ Harbor::Actions(bool minimal, std::optional<std::pair<int, int>> anchor)
                                                         option.label == "Forward" ||
                                                         option.label == "Copy text" ||
                                                         option.label.rfind("Copy code", 0) == 0 ||
-                                                        option.label == "Go to replied message";
+                                                        option.label == "Go to replied message" ||
+                                                        option.label == "Show in Finder";
                                    return minimal ? !primary : primary;
                                  }),
                   m_Options.end());
@@ -4677,6 +4865,195 @@ Harbor::ButtonKey(wint_t k)
   f.on = false;
   return k == 27; // Esc only leaves the buttons; anything else also does what it does in the draft
 }
+std::vector<std::string>
+Harbor::MentionKeys()
+{
+  return { "Ctrl+P", "Ctrl+Y", "Off" };
+}
+// Asked each time a list opens, so it follows who is in the group; a private chat answers with none.
+// Not counted in m_Requests: fetching members is not an edit boundary for the composer's undo.
+void
+Harbor::RequestMembers(const Conversation& c)
+{
+  auto it = m_Protocols.find(c.profile);
+  if (it == m_Protocols.end())
+    return;
+  auto r = std::make_shared<GetGroupMembersRequest>();
+  r->chatId = c.id;
+  HarborTrace::Request("ui.request", r);
+  it->second->SendRequest(r);
+}
+// A typed "@" at the start of the draft or after a space begins a mention; "a@b" does not.
+void
+Harbor::OpenMention()
+{
+  auto* c = Current();
+  if (!c || !m_Menu.empty() || c->cursor == 0 || c->cursor > c->draft.size())
+    return;
+  const size_t at = c->cursor - 1;
+  if (c->draft[at] != L'@' || (at > 0 && !iswspace(c->draft[at - 1])))
+    return;
+  m_Mention = { true, m_Current, at, 0, 0, L"" };
+  RequestMembers(*c);
+}
+// The members the text between the "@" and the caret suggests. The list closes when the caret leaves the
+// mention, the "@" goes, a line breaks, or a space leaves nothing matching. Empty while members are loading.
+const std::vector<const HarborMention::Member*>&
+Harbor::MentionMatches()
+{
+  auto& s = m_Mention;
+  auto& out = s.matches;
+  if (!s.open)
+  {
+    out.clear();
+    s.cacheRev = -1;
+    return out;
+  }
+  auto* c = Current();
+  if (!c || s.key != m_Current || !m_Menu.empty() || m_Browse || m_ButtonFocus.on || s.at >= c->draft.size() ||
+      c->draft[s.at] != L'@' || c->cursor <= s.at || c->cursor > c->draft.size())
+  {
+    s.open = false;
+    out.clear();
+    s.cacheRev = -1;
+    return out;
+  }
+  const auto query = c->draft.substr(s.at + 1, c->cursor - s.at - 1);
+  if (query.find(L'\n') != std::wstring::npos)
+  {
+    s.open = false;
+    out.clear();
+    s.cacheRev = -1;
+    return out;
+  }
+  auto members = m_Members.find(s.key);
+  if (members == m_Members.end())
+  {
+    out.clear();
+    s.cacheRev = -1;
+    return out;
+  }
+  if (s.cacheRev != m_MembersRev || s.cacheKey != s.key || s.cacheQuery != query)
+  {
+    out.clear();
+    for (const auto& member : members->second)
+      if (HarborMention::Matches(query, member))
+        out.push_back(&member);
+    s.cacheRev = m_MembersRev, s.cacheKey = s.key, s.cacheQuery = query;
+  }
+  if (out.empty() && query.find_first_of(L" \t") != std::wstring::npos)
+  {
+    s.open = false;
+    out.clear();
+    s.cacheRev = -1;
+    return out;
+  }
+  if (query != s.query)
+  {
+    s.query = query;
+    s.option = 0;
+    s.offset = 0;
+  }
+  s.option = std::clamp(s.option, 0, std::max(0, int(out.size()) - 1));
+  return out;
+}
+// While the list shows: ↑ ↓ choose, Tab or Enter inserts, Esc closes; every other key edits the draft.
+// The mention key lists the members without typing "@".
+bool
+Harbor::MentionKey(wint_t k)
+{
+  if (k == KEY_MOUSE || k == KEY_RESIZE)
+    return false;
+  auto* c = Current();
+  const auto& matches = MentionMatches();
+  auto& s = m_Mention;
+  if (matches.empty())
+  {
+    const bool trigger = !m_KeyIsSpecial && ((m_MentionKey == 0 && k == 16) || (m_MentionKey == 1 && k == 25));
+    if (!trigger || !c || !m_Menu.empty())
+      return false;
+    if (auto known = m_Members.find(m_Current); known != m_Members.end() && known->second.empty())
+    {
+      Notify("Mentions need a group conversation. Press Ctrl+K to choose a group, then type @.");
+      return true;
+    }
+    c->cursor = std::min(c->cursor, c->draft.size());
+    const bool spaced = c->cursor == 0 || iswspace(c->draft[c->cursor - 1]);
+    Insert(spaced ? L"@" : L" @");
+    if (!spaced)
+      OpenMention();
+    return true;
+  }
+  if (k == KEY_UP || k == KEY_DOWN)
+  {
+    s.option = std::clamp(s.option + (k == KEY_UP ? -1 : 1), 0, int(matches.size()) - 1);
+    return true;
+  }
+  if (k == 9 || k == 13 || k == KEY_ENTER)
+  {
+    const auto token = HarborMention::Token(matches[s.option]->name) + L" ";
+    c->draft.replace(s.at, c->cursor - s.at, token);
+    c->cursor = s.at + token.size();
+    c->cursorAtRowEnd = false;
+    s.open = false;
+    m_ComposerFollowCursor = true;
+    return true;
+  }
+  if (k == 27)
+  {
+    s.open = false;
+    return true;
+  }
+  return false;
+}
+// Drawn as Harbor's other popups are: the dialog fill inside a rounded accent border, the chosen row on the
+// accent fill with its mark, usernames quiet at the right. Its width follows the group's longest entry so it
+// keeps still while filtering.
+void
+Harbor::DrawMention(const std::vector<const HarborMention::Member*>& matches, int atY, int atX)
+{
+  auto& s = m_Mention;
+  const int count = int(matches.size());
+  const int rows = std::min({ count, 6, std::max(1, atY - 3 - m_Top) });
+  if (s.option < s.offset)
+    s.offset = s.option;
+  if (s.option >= s.offset + rows)
+    s.offset = s.option - rows + 1;
+  s.offset = std::clamp(s.offset, 0, std::max(0, count - rows));
+  auto handle = [](const HarborMention::Member& m) { return m.username.empty() ? std::wstring() : L"@" + m.username; };
+  const int content = m_MemberContent[s.key];
+  const int width = std::clamp(content + 4, std::min(28, m_MainW - 4), std::max(8, std::min(56, m_MainW - 4)));
+  const int x = std::clamp(atX - 2, m_MainX + 2, std::max(m_MainX + 2, m_MainX + m_MainW - 2 - width));
+  const int bottom = atY - 1, top = bottom - rows - 1;
+  for (int row = top; row <= bottom; ++row)
+    Text(row, x, width, L"", Dialog);
+  Text(top, x, width, L"╭" + std::wstring(width - 2, L'─') + L"╮", DialogBorder);
+  Text(bottom, x, width, L"╰" + std::wstring(width - 2, L'─') + L"╯", DialogBorder);
+  if (s.offset > 0)
+    Text(top, x + width - 4, 1, L"↑", DialogBorder);
+  if (s.offset + rows < count)
+    Text(bottom, x + width - 4, 1, L"↓", DialogBorder);
+  for (int i = 0; i < rows; ++i)
+  {
+    const int line = top + 1 + i;
+    const auto& member = *matches[s.offset + i];
+    const bool selected = s.offset + i == s.option;
+    const int color = selected ? DialogSelected : Dialog;
+    Text(line, x, 1, L"│", DialogBorder);
+    Text(line, x + width - 1, 1, L"│", DialogBorder);
+    Text(line, x + 1, width - 2, L"", color);
+    if (selected)
+      Text(line, x + 1, 1, L"›", DialogSelectedMark, true);
+    const auto user = handle(member);
+    // The name comes first; the username takes the rest of the row, and never less than half when both are long.
+    const int userWidth =
+      user.empty() ? 0 : std::min(Width(user), std::max((width - 6) / 2, width - 6 - Width(member.name)));
+    const int room = std::max(1, width - 4 - (userWidth ? userWidth + 2 : 0));
+    Text(line, x + 2, room, Ellipsis(member.name, room), color, true);
+    if (userWidth)
+      Text(line, x + width - 2 - userWidth, userWidth, Ellipsis(user, userWidth), selected ? SelectedMuted : DialogMuted);
+  }
+}
 void
 Harbor::PressButton(const std::string& key, const std::string& id, size_t row, size_t column)
 {
@@ -4799,7 +5176,11 @@ Harbor::MessageClick(int x, int y)
   for (const auto& hit : m_Hits)
     if (hit.type == "attachment" && hit.y == y && x >= hit.x && x < hit.x + hit.w)
     {
-      SaveAttachment(c->profile, c->id, hit.value);
+      const auto copy = SavedCopy(*c, hit.value);
+      if (copy.empty())
+        SaveAttachment(c->profile, c->id, hit.value);
+      else
+        ShowInFinder(copy);
       return;
     }
   // Copy cells map terminal columns (including wide glyphs and soft wraps) to the
@@ -4834,6 +5215,8 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
       c.picturesToSave[id] = f.fileId;
     if (f.fileStatus == FileStatusDownloading)
     {
+      // The download under way, such as an inline picture's or video's, saves the file when it finishes.
+      if (!openPicture) c.filesToSave[id] = f.fileId;
       Notify(openPicture ? "Saving and opening picture when download completes…" : "Attachment is downloading…");
       return;
     }
@@ -4872,11 +5255,14 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
   const auto name = FileUtil::BaseName(f.filePath);
   const auto type = f.fileType.empty() ? Type(f.filePath) : f.fileType;
   const bool picture = openPicture || type.rfind("image/", 0) == 0;
-  const auto saved = c.savedPictures.find(id);
-  if (picture && saved != c.savedPictures.end() && FileUtil::DirName(saved->second) == FileUtil::DirName(directory + "/file") &&
+  // A picture that opens in place opens its copy; any other save leaves its row showing the copy in Finder.
+  const auto notice = [openPicture](const std::string& copy)
+  { return "Saved to " + Tilde(copy) + (openPicture ? "" : " · click again to show in Finder"); };
+  const auto saved = c.savedFiles.find(id);
+  if (picture && saved != c.savedFiles.end() && FileUtil::DirName(saved->second) == FileUtil::DirName(directory + "/file") &&
       SameSavedPicture(f.filePath, saved->second))
   {
-    Notify("Saved to " + saved->second);
+    Notify(notice(saved->second));
     if (openPicture) OpenPicture(saved->second);
     return;
   }
@@ -4917,12 +5303,25 @@ Harbor::SaveAttachment(const std::string& p, const std::string& chatId, const st
       unlink(destination.c_str());
   }
   HarborTrace::Event(ok ? "ui.attachment.saved" : "ui.attachment.save_failed");
-  Notify(ok ? "Saved to " + destination : "Could not save attachment to " + directory);
+  Notify(ok ? notice(destination) : "Could not save attachment to " + directory);
   if (ok)
   {
-    if (picture) c.savedPictures[id] = destination;
+    c.savedFiles[id] = destination;
     if (openPicture) OpenPicture(destination);
   }
+}
+std::string
+Harbor::SavedCopy(const Conversation& c, const std::string& msgId) const
+{
+  const auto saved = c.savedFiles.find(msgId);
+  return saved != c.savedFiles.end() && File(saved->second) ? saved->second : std::string();
+}
+void
+Harbor::ShowInFinder(const std::string& path)
+{
+  HarborTrace::Event("ui.attachment.show_in_finder");
+  // /usr/bin/open -R, spawned without a shell, selects the file in a Finder window.
+  Notify(m_Media->Open(path, HarborMedia::Viewer::Finder) ? "Showing " + Tilde(path) + " in Finder" : m_Media->Error());
 }
 void
 Harbor::OpenAttachment(const std::string& p, const std::string& chatId, const std::string& id, bool preview)
@@ -5233,7 +5632,7 @@ Harbor::KeyPress(wint_t k)
     if (k == 27)
       return;
   }
-  if (ButtonKey(k))
+  if (MentionKey(k) || ButtonKey(k))
     return;
   if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
   {
@@ -5245,7 +5644,7 @@ Harbor::KeyPress(wint_t k)
     {
       if (m_Menu == "commands" && (k == 'e' || k == 'q' || k == 'f'))
       {
-        const std::string label = k == 'e' ? "Desk · Everything" : k == 'q' ? "Desk · Quota" : "Desk · Focus";
+        const std::string label = k == 'e' ? "Everything" : k == 'q' ? "Quota" : "Focus";
         for (size_t i = 0; i < m_Options.size(); ++i)
           if (m_Options[i].label == label)
           {
@@ -5298,14 +5697,14 @@ Harbor::KeyPress(wint_t k)
   // Direct Desk views reuse the same handoff as Commands. ChatPicker/Ctrl+K remains independent.
   if ((k == 24 || k == 2) && m_Menu.empty())
   {
-    const std::string label = k == 24 ? "Desk · Everything" : "Desk · Quota";
+    const std::string label = k == 24 ? "Everything" : "Quota";
     for (const auto& option : DeskOptions())
       if (option.label == label)
       {
         option.run();
         return;
       }
-    Notify(k == 24 ? "Everything is unavailable. Start Office Desk to enable it." : "Quota is unavailable. Start Office Desk to enable it.");
+    Notify(k == 24 ? "Everything is unavailable: the commands file does not list it." : "Quota is unavailable: the commands file does not list it.");
     return;
   }
   // Ctrl+/ and Ctrl+O open Commands from any draft without changing it; plain / is always literal.
@@ -5615,7 +6014,8 @@ Harbor::ReadInput()
   const uint64_t requests = m_Requests;
   const std::string menu = m_Menu;
   const auto filter = m_Filter;
-  const int option = m_Option;
+  const int option = m_Option, mentionOption = m_Mention.option;
+  const bool mentionOpen = m_Mention.open;
   const bool browse = m_Browse, selection = m_HasSelection;
   std::wstring draft;
   size_t cursor = 0, images = 0, order = 0, messages = 0;
@@ -5653,7 +6053,8 @@ Harbor::ReadInput()
   else if (moved)
     c->undoTyping = false;
   // Picker typing and selection change only the dialog drawn over the history.
-  const bool dialog = !m_Menu.empty() && (m_Filter != filter || m_Option != option);
+  const bool dialog = (!m_Menu.empty() && (m_Filter != filter || m_Option != option)) ||
+                      m_Mention.option != mentionOption || m_Mention.open != mentionOpen;
   const bool composerOnly = (edited || moved || dialog) && event.kind != 4 && m_Requests == requests && m_Menu == menu &&
     m_Browse == browse && m_HasSelection == selection && c->draftImages.size() == images && c->order.size() == order &&
     c->messages.size() == messages && c->selected == selected && c->reply == reply && c->editing == editing &&
@@ -5675,6 +6076,14 @@ Harbor::Dispatch(HarborInputEvent& event)
     m_Dirty.value = true; // the title redraws; message rows keep their layout
     // A theme chosen while Harbor was in the background is read again on return.
     if (m_Focused) QueryTheme();
+    // A saved copy moved or deleted meanwhile, often from the Finder window Harbor opened, is forgotten:
+    // its row offers saving again.
+    if (auto* c = m_Focused ? Current() : nullptr)
+    {
+      for (auto it = c->savedFiles.begin(); it != c->savedFiles.end();)
+        if (File(it->second)) ++it;
+        else { it = c->savedFiles.erase(it); m_Dirty.rows = true; }
+    }
     if (!m_Focused) return;
   }
   if (event.kind > 0) m_LastInput = HarborDeskUpdate::Now();

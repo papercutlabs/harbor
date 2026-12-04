@@ -59,8 +59,8 @@ try:
     terminal.send(b'\x1b')
 
     terminal.resize(116, 36)
-    # The timestamp row belongs to the same message and sits closer to the bottom.
-    pointer = (terminal.cols - 3, locate(terminal, 'Keep the details quiet')[1] + 1)
+    # The timestamp row belongs to the same message and sits closer to the bottom: a blank row, then the time.
+    pointer = (terminal.cols - 3, locate(terminal, 'Keep the details quiet')[1] + 2)
     click(terminal, *pointer, button=2)
     left, top, width, height = expect_anchor(terminal, pointer)
     assert left + width == terminal.cols and top + height == terminal.rows, terminal.text

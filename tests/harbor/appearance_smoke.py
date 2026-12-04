@@ -30,15 +30,18 @@ with tempfile.TemporaryDirectory(prefix='harbor-appearance-') as directory:
         # Each treatment is reachable, immediately applied, and keeps the existing key binding.
         hints = ['Chat title', 'Composer divider', 'Above prompt right', 'Above prompt left',
                  'Empty prompt', 'Footer keycap', 'Contracts while typing', 'Prompt key only',
-                 'Between quota and chat']
+                 'Between quota and chat', 'Off']
         for i, label in enumerate(hints):
             choose(t, 'Commands hint', label)
             if label == 'Empty prompt':
                 assert 'Ctrl+/' not in t.text
                 t.send(b'\x15'); t.expect('Ctrl+/ Commands'); t.send('kept appearance draft')
+            elif label == 'Off':
+                assert 'Ctrl+/' not in t.text, t.text
             else: t.expect('Ctrl+/')
             assert 'kept appearance draft' in t.text
-            assert f'commands {i}\n' in (config/'harbor-appearance').read_text()
+            name = label.lower().replace(' ', '-')
+            assert f'"commandsHint": "{name}"' in (config/'harbor-appearance.json').read_text()
         choose(t, 'Quoted replies', 'Shaded')
         choose(t, 'Messages', 'Plain')
         choose(t, 'Timestamps', 'Top right')
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-appearance-') as directory:
     finally:
         t.close()
         t.wait_backend_shutdown()
-    assert (config/'harbor-appearance').stat().st_mode & 0o077 == 0
+    assert (config/'harbor-appearance.json').stat().st_mode & 0o077 == 0
     t = Terminal(cols=70, rows=46, config_dir=config)
     try:
         t.expect('kept appearance draft')

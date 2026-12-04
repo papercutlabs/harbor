@@ -188,7 +188,7 @@ bool HarborRestart::WaitForBackend(const std::string& appDir)
     {
       HarborTrace::Event("ui.restart.waiting-backend", {{"old_socket", identity}, {"current_socket", current}, {"old_generation", oldGeneration}, {"current_generation", generation}});
       std::cout << "Updating Harbor: waiting for the other windows to finish leaving the old version.\n"
-                   "Finish any pending Desk, sign-in or attachment action to continue.\n" << std::flush;
+                   "Finish any pending command, sign-in or attachment action to continue.\n" << std::flush;
       said = true;
     }
     usleep(20000);

@@ -92,8 +92,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-chrome-') as directory:
     t = Terminal(cols=56, rows=38, extra_env={'HARBOR_DESK_COMMANDS': str(commands)})
     try:
         t.picker('Marina'); t.send('desk draft')
-        t.send(b'\x1b/'); t.expect('Desk · Quota'); t.send('q'); t.expect('CHILD'); assert t.screen.title == 'Desk'
-        t.send(b'\r'); t.expect('Back from Desk'); t.pump(.4); t.expect('desk draft')
+        t.send(b'\x1b/'); t.expect('Quota'); t.send('q'); t.expect('CHILD'); assert t.screen.title == 'Desk'
+        t.send(b'\r'); t.expect_gone('CHILD'); t.pump(.4); t.expect('desk draft')
         assert t.screen.title == 'Marina', t.screen.title
         print('PASS returning from Desk restores the current chat title and draft')
     finally:

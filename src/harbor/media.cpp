@@ -546,24 +546,27 @@ HarborMedia::Open(const std::string& path, Viewer viewer)
   }
   if (testOpener && getenv("HARBOR_DEMO_FIXTURES"))
     pid = HarborSpawn({ testOpener, path, viewer == Viewer::Preview ? "preview" :
-                                         viewer == Viewer::QuickLook ? "quick-look" : "default" });
+                                         viewer == Viewer::QuickLook ? "quick-look" :
+                                         viewer == Viewer::Finder ? "finder" : "default" });
   else
   {
 #ifdef __APPLE__
-    if (viewer == Viewer::Preview)
+    if (viewer == Viewer::Finder)
+      pid = HarborSpawn({ "/usr/bin/open", "-R", path });
+    else if (viewer == Viewer::Preview)
       pid = HarborSpawn({ "/usr/bin/open", "-a", "Preview", path });
     else if (viewer == Viewer::QuickLook)
       pid = HarborSpawn({ "/usr/bin/qlmanage", "-p", path });
     else
       pid = HarborSpawn({ "/usr/bin/open", path });
 #else
-    pid = HarborSpawn({ "xdg-open", path });
+    pid = HarborSpawn({ "xdg-open", viewer == Viewer::Finder ? path.substr(0, path.rfind('/') + 1) : path });
 #endif
   }
   if (pid > 0)
     m_Children.emplace_back(pid, viewer);
   else
-    m_Error = "Could not launch the default viewer";
+    m_Error = viewer == Viewer::Finder ? "Could not open Finder" : "Could not launch the default viewer";
   return pid > 0;
 }
 bool

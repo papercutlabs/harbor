@@ -45,9 +45,9 @@ def settings(t, field, value):
     menu_click(t,field)
     wait(t,lambda:menu_text(t,'Appearance') is not None,'Appearance must be rendered')
     menu_click(t,value);ready(t)
-    prefs=Path(t.config,'harbor-appearance').read_text()
-    key,values=('quote',('Plain','Left rule','Shaded')) if field=='Quoted replies' else ('messages',('Panels','Plain'))
-    assert f'{key} {values.index(value)}\n' in prefs,prefs
+    prefs=Path(t.config,'harbor-appearance.json').read_text()
+    key='quotedReplies' if field=='Quoted replies' else 'messages'
+    assert f'"{key}": "{value.lower().replace(" ","-")}"' in prefs,prefs
 
 def body(t,text):
     # The text can already show inside another message's quote, so wait for its own body line.

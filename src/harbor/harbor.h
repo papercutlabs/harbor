@@ -1,5 +1,6 @@
 #pragma once
 #include "format.h"
+#include "mention.h"
 #include "picker.h"
 #include "typing.h"
 #include "deskhost.h"
@@ -8,6 +9,7 @@
 #include "uicontrol.h"
 #include "protocol.h"
 #include "input.h"
+#include "appearance.h"
 #include "theme.h"
 #include <deque>
 #include <functional>
@@ -63,7 +65,12 @@ private:
     std::string profile, id, name;
     HarborTyping typing;
     std::map<std::string, ChatMessage> messages;
-    std::map<std::string, std::string> picturesToSave, savedPictures;
+    std::map<std::string, std::string> picturesToSave;
+    // A file row clicked while a download Harbor started for another reason runs: saved when it finishes.
+    std::map<std::string, std::string> filesToSave;
+    // The copy each attachment was saved to, by message. It outlives a restart, so a saved row keeps
+    // offering Show in Finder while that copy is still there.
+    std::map<std::string, std::string> savedFiles;
     std::vector<std::string> order;
     std::wstring draft;
     // Composer undo: each entry is the draft and caret before one edit. A run of typing is one entry.
@@ -119,6 +126,7 @@ private:
     std::string id;
     bool sent = false, header = false;
     bool quote = false, timestamp = false;
+    std::wstring reactions = {}; // a time row's reactions, drawn at its left
     std::vector<unsigned> styles = {};
     std::vector<size_t> sources = {};
     bool attachment = false;
@@ -274,8 +282,14 @@ private:
   void ThemeReport(int code, int rgb);
   HarborTheme::Reported m_Reported{};
   HarborTheme::Surfaces m_Surfaces;
+  HarborAppearance::Look m_Look; // the appearance file's settings, last good values
+  HarborAppearance::Watch m_AppearanceWatch;
+  std::string m_AppearanceText; // the text m_Look was last read from, so an unrelated write changes nothing
+  bool WritePrivate(const std::string& path, const std::string& text);
+  void StartAppearance();
   bool m_Focused = true;
   void Fill(int, int, int, int color);
+  void DrawFieldEdge(int y, int x, int width, int height);
   void KeyPress(wint_t);
   void Mouse(const MEVENT& e, bool wheelDown = false, int wheelTicks = 1);
   void ReadInput();
@@ -295,9 +309,38 @@ private:
   void AppearanceChoices(const std::string&);
   void LoadAppearance();
   bool SaveAppearance();
-  int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0;
+  int m_QuoteAppearance = 1, m_QuoteLength = 0, m_MessageAppearance = 0, m_TimestampPosition = 1, m_CommandHint = 0,
+      m_SavedCommandHint = 0;
   int m_ButtonKey = 0; // the key that reaches a message's buttons: 0 Tab, 1 Ctrl+N, 2 none
   int m_ButtonEnds = 0; // 0 rounded, 1 square
+  int m_MentionKey = 0; // the key that lists a group's members to mention: 0 Ctrl+P, 1 Ctrl+Y, 2 none
+  static std::vector<std::string> MentionKeys();
+  // Members of each group conversation (by Key), from the backend; typing @ there suggests them.
+  std::map<std::string, std::vector<HarborMention::Member>> m_Members;
+  // Kept when a member list arrives, so sending and the arrow keys never walk it: the name-to-id index used to
+  // find mentions in a sent text, the widest entry of the popup, and a count that changes with every new list.
+  std::map<std::string, std::map<std::string, std::string>> m_MemberNames;
+  std::map<std::string, int> m_MemberContent;
+  int m_MembersRev = 0;
+  // The open suggestion list: the "@" it began at in that conversation's draft and the chosen row.
+  struct MentionList
+  {
+    bool open = false;
+    std::string key;
+    size_t at = 0;
+    int option = 0, offset = 0;
+    std::wstring query;
+    // The matches for cacheQuery over the member list of revision cacheRev, recomputed only when either changes.
+    std::vector<const HarborMention::Member*> matches;
+    std::wstring cacheQuery;
+    std::string cacheKey;
+    int cacheRev = -1;
+  } m_Mention;
+  void OpenMention();
+  void RequestMembers(const Conversation&);
+  const std::vector<const HarborMention::Member*>& MentionMatches();
+  bool MentionKey(wint_t);
+  void DrawMention(const std::vector<const HarborMention::Member*>&, int atY, int atX);
   // Optional Desk entries named by HARBOR_DESK_COMMANDS, each run as an argv child on this same terminal.
   std::vector<Option> DeskOptions(bool help = false);
   HarborDeskHost m_DeskHost;
@@ -335,6 +378,8 @@ private:
   bool ButtonKey(wint_t k);
   static std::vector<std::string> ButtonKeys();
   void SaveAttachment(const std::string&, const std::string&, const std::string&, bool openPicture = false);
+  std::string SavedCopy(const Conversation&, const std::string& msgId) const; // empty once moved or deleted
+  void ShowInFinder(const std::string& path);
   void OpenAttachment(const std::string&, const std::string&, const std::string&, bool preview = false);
   void OpenPicture(const std::string&, bool quickLook = false);
   void TryOpenPictures();

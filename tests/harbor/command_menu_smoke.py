@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-menu-') as directory:
     try:
         t.picker('Marina'); t.send('kept menu draft')
         t.send(b'\x0f'); t.expect('│ Commands')
-        for label in ['Desk · Quota', 'Desk · Everything', 'Desk · Focus', 'Desk · Focus status',
+        for label in ['Quota', 'Everything', 'Focus', 'Focus status',
                       'Search or pinned messages', 'Chats', 'Jump to latest messages',
                       'Settings', 'Keyboard help', 'About', 'Quit Harbor']:
             t.expect(label)
@@ -28,12 +28,13 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-menu-') as directory:
                         'Browse messages', 'Attach files', 'Paste clipboard', 'Pause / resume voice',
                         'Stop playback', 'Searches Telegram', 'Recover a failed send', 'Update Harbor']:
             assert removed not in t.text, (removed, t.text)
+        assert 'Desk ·' not in t.text, t.text  # the commands file's names show as written (PCL-1930)
         menu = t.text
-        t.click_text('Keyboard help'); t.expect('Keyboard help'); t.expect('Desk · Desk keys…')
+        t.click_text('Keyboard help'); t.expect('Keyboard help'); t.expect('Desk keys…')
         t.expect('Ctrl+R'); t.expect('Ctrl+T'); t.expect('Space pauses / resumes')
         help_screen = t.text
         t.send(b'\x1b'); t.expect('kept menu draft')
-        t.send(b'\x0f'); t.click_text('About'); t.expect('Serving Desk revision'); t.expect(revision)
+        t.send(b'\x0f'); t.click_text('About'); t.expect('Commands revision'); t.expect(revision)
         reported = subprocess.check_output([os.environ.get('HARBOR_EXECUTABLE', str(Path(__file__).resolve().parents[2]/'build-harbor/bin/harbor')), '--version'],text=True).splitlines()[0].split()[1]
         t.expect(reported)
         about = t.text
@@ -67,6 +68,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-menu-') as directory:
     t = Terminal(cols=84, rows=48, extra_env={'HOME':str(root/'standalone'), 'HARBOR_DESK_COMMANDS':str(root/'missing')})
     try:
         t.send(b'\x0f'); t.expect('│ Commands'); assert 'Desk ·' not in t.text
-        t.click_text('About'); t.expect('Serving Desk revision'); t.expect('unknown')
+        t.click_text('About'); t.expect('Commands revision'); t.expect('unknown')
     finally: t.close()
 print('PASS short Commands, separate help/context tools, running version, live owner revision changes, dead owner/standalone unknown, draft retention')

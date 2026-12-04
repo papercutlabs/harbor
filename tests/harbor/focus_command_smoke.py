@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-focus-') as directory:
         state.write_text(json.dumps(invalid)); before = state.read_bytes()
         t.send(b'\x0f'); t.send('f'); t.expect('No running Desk owns this layout')
         assert state.read_bytes() == before
-        t.send('x'); t.expect('Desk exited 1'); t.pump(2.2)
+        t.send('x'); t.expect('The command exited 1'); t.pump(2.2)
         assert (Path(t.config)/'harbor-state').read_text() == reading
         evidence = os.environ.get('HARBOR_FOCUS_EVIDENCE')
         if evidence:

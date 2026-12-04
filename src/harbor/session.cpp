@@ -264,6 +264,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // 0.1.40 appends the SendCallbackQuery request and the CallbackQueryAnswer and MessageKeyboard
   // notify types for Telegram inline buttons; every other message keeps the 0.1.39 contract. An
   // older backend never sends a keyboard, so its windows show no buttons and never press one.
+  // 0.1.41 appends the GetGroupMembers request and NewGroupMembers notify for mention suggestions;
+  // every other message keeps the 0.1.40 contract. A window never sends that request to an older
+  // backend (Connection::Send), so typing @ there shows no list and the session stays up.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -292,7 +295,11 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
                                   p_Backend == "0.1.37" || p_Backend == "0.1.38")) ||
          (p_Client == "0.1.40" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
-                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39"));
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39")) ||
+         (p_Client == "0.1.41" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
+                                  p_Backend == "0.1.40"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -370,6 +377,7 @@ ReadWelcome(int fd, std::string& buf, Attachment& out, const Deadline* deadline 
                 HarborUpdate::Version() + ". Close the other Harbor windows, then run harbor again.";
     return false;
   }
+  out.version = version;
   out.connectionId = r.U32(); // ownership identity, no protocol change
   for (uint32_t i = 0, n = r.Count(); r.ok && i < n; ++i)
   {
@@ -550,8 +558,21 @@ AcquireSlot(const std::string& p_AppDir)
   return -1;
 }
 
-Connection::Connection(int p_Fd, const std::string& p_Pending, uint32_t p_Id)
+namespace
+{
+// Mention suggestions need a backend that encodes GetGroupMembers: 0.1.41 or later.
+bool
+AnswersMembers(const std::string& p_Version)
+{
+  int major = 0, minor = 0, patch = 0;
+  char end = 0;
+  if (sscanf(p_Version.c_str(), "%d.%d.%d%c", &major, &minor, &patch, &end) != 3) return false;
+  return major > 0 || minor > 1 || (minor == 1 && patch >= 41);
+}
+}
+Connection::Connection(int p_Fd, const std::string& p_Pending, uint32_t p_Id, const std::string& p_BackendVersion)
   : m_Id(p_Id)
+  , m_Members(AnswersMembers(p_BackendVersion))
   , m_Fd(p_Fd)
   , m_Pending(p_Pending)
 {
@@ -595,6 +616,9 @@ Connection::Send(const std::string& p_ProfileId, std::shared_ptr<RequestMessage>
 {
   std::string encoded;
   if (m_Ended || m_Stopping) { HarborTrace::Request("request.rejected_closed", p_Request, m_Id); return false; }
+  // An older backend would close this window's session on a request type it cannot decode.
+  if (p_Request->GetMessageType() == GetGroupMembersRequestType && !m_Members)
+  return false;
   if (!HarborWire::EncodeRequest(p_Request, encoded))
   {
     HarborTrace::Request("request.rejected_encoding", p_Request, m_Id);
@@ -950,7 +974,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case ReceiveTypingNotifyType: case NewMessageStatusNotifyType: case NewMessageFileNotifyType:
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
-      case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType:
+      case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)
