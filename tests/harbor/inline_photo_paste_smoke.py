@@ -22,7 +22,7 @@ def click_chip(terminal, symbol, marker):
     terminal.expect(marker)
     row, line = next((y, line) for y, line in enumerate(terminal.screen.display) if marker in line)
     column = line.index(symbol, line.index(marker))
-    terminal.send(f'\x1b[<0;{column + 1};{row + 1}M')
+    terminal.send(f'\x1b[<0;{column + 1};{row + 1}M', paints=0)  # a press draws nothing; the release follows
     terminal.send(f'\x1b[<0;{column + 1};{row + 1}m')
 
 

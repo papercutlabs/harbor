@@ -185,7 +185,7 @@ class Terminal:
         assert text not in self.text, f'Still showing {text!r}:\n{self.text}'
     def clear_draft(self, lines=1):
         # Clear independently of display-row wrapping and the line-delete behavior under test.
-        self.send(b'\x05')
+        self.send(b'\x05', paints=0)  # draws nothing; the next input follows it
         self.send(b'\x17' * max(64, lines * 16))
     def picker(self, name):
         # Waits for the picker to show and to close; a host running dozens of these at once can take

@@ -2,8 +2,9 @@
 from native_smoke import Terminal
 
 def click(t,x,y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M')
-    t.send(f'\x1b[<0;{x+1};{y+1}m')
+    # Every caller sends its next input and then waits, so neither report waits out send's blind pause.
+    t.send(f'\x1b[<0;{x+1};{y+1}M',paints=0)
+    t.send(f'\x1b[<0;{x+1};{y+1}m',paints=0)
 
 t=Terminal(cols=50,rows=38)
 try:

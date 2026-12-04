@@ -39,13 +39,15 @@ def icon(t, label, index=0):
     assert len(found)>index,(label,found,t.text)
     return found[index]
 
-def mouse(t, p, action):
+def mouse(t, p, action, paints=0):
+    # A press or drag draws nothing, and a release is followed by a wait on what it caused. A caller that
+    # asserts that nothing happened passes .15.
     x,y=p
-    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}')
+    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}',paints=paints)
 
 def copy(t, p, expected):
     clipboard.write_text('unchanged until release')
-    mouse(t,p,'down')
+    mouse(t,p,'down',.15)
     assert clipboard.read_text()=='unchanged until release'
     mouse(t,p,'up');t.expect('Copied code')
     assert clipboard.read_text()==expected,repr(clipboard.read_text())
