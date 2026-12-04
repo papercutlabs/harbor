@@ -92,7 +92,11 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         t.expect('Opening picture');t.send('x');t.expect('guard draftx')
         queued=inspect();assert queued[7:9]==['0','0'] and not opened.exists(),'open escaped the held EX guard or queued action was reported ready'
         t.send(b'\x0f');t.expect('Commands');t.send(b'\x1b')
-        request(holder);until(lambda:(case/'started').exists(),'effect did not start');effect_pid=int((case/'started').read_text())
+        def started_pid():
+            # The effect creates the file, then writes its pid: the file can exist and still be empty.
+            text=(case/'started').read_text() if (case/'started').exists() else ''
+            return int(text) if text.strip().isdigit() else None
+        request(holder);until(lambda:started_pid() is not None,'effect did not start');effect_pid=started_pid()
         busy()
         # Kill the holder (actual Node with the integration hook) while the effect remains in flight.
         holder.kill();holder.wait(timeout=3);busy()
