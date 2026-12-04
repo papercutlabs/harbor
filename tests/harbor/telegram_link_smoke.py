@@ -20,7 +20,10 @@ with tempfile.TemporaryDirectory(prefix='duet-links-') as directory:
     try:
         first.expect('Later message 130'); first.send('first draft untouched')
         second = Terminal(cols=100, config_dir=config, extra_env=dict(env, CMUX_SURFACE_ID='LINK-SECOND'), args=['--open-telegram-chat','-10012345','--open-telegram-topic','550'])
-        second.send('second draft untouched'); before = second.text
+        # The snapshot is taken only once this window shows its own topic's history and its draft: right
+        # after send the screen can still be mid-load, and a later redraw of the same state is not a change.
+        second.expect('A different topic with separate history'); second.send('second draft untouched')
+        second.expect('second draft untouched'); before = second.text
         result = command('--inspect-ui','--target-surface','LINK-FIRST')
         assert result[0] == 0, result
         fields = result[1].strip().split('\t')
