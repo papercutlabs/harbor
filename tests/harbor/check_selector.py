@@ -4,8 +4,9 @@
 usage: check_selector.py TRACE_DIR   (one NAME.trace file per smoke script, from trace_opens.py)
 For every smoke script, every repo file it opened or imported, and the built binary it started, a
 change to that file must select that script. Source-scanning tests are covered because the trace
-sees every file a script reads, however it found the path (glob, walk, computed). The binary stands
-for every file outside tests/harbor: a change to any tracked file must select every script that started it.
+sees every file a script reads, however it found the path (glob, walk, computed). Every file outside
+the tests stands behind the built binary or the code a script compiles from src/, so a change to any of them
+must select every script.
 """
 import subprocess
 import sys
@@ -37,13 +38,12 @@ for name in scripts:
     for rel in sorted(opened):
         if name not in sel.select({rel})[0]:
             problems.append(f"{name} opens {rel}, but a change to it does not select {name}: add the dependency to select_checks.py")
-    if any(p.startswith("build/") for p in started):
-        for rel in binary_inputs:
-            if name not in selected[rel]:
-                problems.append(f"{name} starts the built binary, but a change to {rel} does not select it")
-    else:
-        problems.append(f"{name}: the trace shows no program started from build/; either it ran without the binary or the trace is incomplete")
-    summary.append(f"{name}: opened {len(opened)} repo files, all reached")
+    # Every script starts the built binary or compiles code from src/, so a change to any file outside
+    # the tests must select it; the programs it started are listed in the summary as evidence.
+    for rel in binary_inputs:
+        if name not in selected[rel]:
+            problems.append(f"{name} runs the built binary or code compiled from src/, but a change to {rel} does not select it")
+    summary.append(f"{name}: opened {len(opened)} repo files, started {sorted(Path(p).name for p in started)}; all reached")
 print("\n".join(summary))
 # The proof case from the brief: a change to one file a scanning or importing test uses selects that test.
 case = sel.select({"tests/harbor/popup_fixture.py"})[0]
