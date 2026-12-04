@@ -29,6 +29,12 @@ jobs:
       uses: actions/checkout@v5
       with:
         persist-credentials: false
+        fetch-depth: 2
+    - name: Select checks (only what the change touched)
+      id: select
+      # A pull request runs the checks of the files it changed (tests/harbor/select_checks.py says which);
+      # a change to anything built into the binary, or a push, runs all of them.
+      run: python3 tests/harbor/select_checks.py ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '' }}
     - name: Setup Go (hosted tool cache, module cache)
       # The module files ask for go 1.26 with toolchain go1.27.2. Without this, every run downloaded that toolchain and the modules.
       uses: actions/setup-go@v6
@@ -42,24 +48,24 @@ jobs:
     - name: Setup ccache
       id: ccache
       uses: ./.github/actions/setup-ccache
-    - name: Install build tools, build, run ctest, write man page, install (make.sh all)
-      run: ./make.sh all -y
+    - name: Install build tools, build, write man page, install (make.sh)
+      run: ./make.sh deps doc install -y
+    - name: ctest (only when a native test or anything built into the binary changed)
+      if: steps.select.outputs.CTEST == '1'
+      run: cd build && ctest --output-on-failure
     - name: Smoke (side by side) - popup hierarchy, command keys, warm host protocol, warm handoff, word navigation, session check, composer rows, cursor click
       # Eight scripts side by side. word_navigation_smoke used to run session check, composer rows and cursor
       # click one after another inside itself (about 85 s on Linux, 113 s on macOS); they now run alongside it.
+      if: steps.select.outputs.SMOKE != ''
       timeout-minutes: 5
       env:
         HARBOR_EXECUTABLE: ${{ github.workspace }}/build/bin/harbor
+        SELECTED_SMOKE: ${{ steps.select.outputs.SMOKE }}
       run: |
         python3 -m venv "$RUNNER_TEMP/harbor-smoke-venv"
         py="$RUNNER_TEMP/harbor-smoke-venv/bin/python"
         "$py" -m pip install -r tests/harbor/requirements.txt
-        scripts="reply_display_smoke reply_spacing_smoke appearance_smoke wheel_burst_smoke popup_hierarchy_smoke command_keys_smoke warm_host_protocol warm_handoff_smoke word_navigation_smoke session_check_smoke composer_rows_smoke cursor_click_smoke restart_all_smoke"
-        scripts="$scripts typing_smoke message_click_smoke preview_guard_smoke input_latency_smoke ui_identity_smoke"
-        scripts="$scripts shell_copy_smoke restart_generation_smoke command_menu_smoke"
-        scripts="$scripts reply_click_smoke clear_draft_smoke right_click_anchor_smoke inline_photo_paste_smoke"
-        scripts="$scripts draft_restore_smoke duet_draft_order_smoke composer_edit_smoke"
-        scripts="$scripts picker_mode_smoke draft_attachments_smoke telegram_link_smoke telegram_link_click_smoke"
+        scripts="$SELECTED_SMOKE"
         # A cancelled or timed-out step still shows what each script printed.
         trap 'for s in $scripts; do echo "::group::$s (unfinished)"; cat "$RUNNER_TEMP/$s.log" 2>/dev/null || true; echo "::endgroup::"; done' INT TERM
         for s in $scripts; do
