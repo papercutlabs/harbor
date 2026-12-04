@@ -25,6 +25,7 @@ def timed_feed(self, *a, **k):
 native_smoke.HarborStream.feed = timed_feed
 import os
 sends = defaultdict(lambda: [0, 0.0])
+sites = defaultdict(lambda: [0, 0.0])
 def measured_send(self, data, wait=None, paints=.15):
     before = len(self.raw); start = time.monotonic()
     os.write(self.master, data.encode() if isinstance(data, str) else data)
@@ -42,6 +43,10 @@ def measured_send(self, data, wait=None, paints=.15):
         if len(self.raw) == seen: break
     total = time.monotonic() - start
     kind = 'no repaint (gave up after paints)' if gave_up else 'repaint'
+    if gave_up and paints:
+        fr = sys._getframe(1)
+        site = f'{Path(fr.f_code.co_filename).name}:{fr.f_lineno} in {fr.f_code.co_name}'
+        sites[site][0] += 1; sites[site][1] += total
     import re
     raw = data if isinstance(data, str) else data.decode('latin1')
     m = re.match(r'\x1b\[<(\d+);\d+;\d+([Mm])', raw)
@@ -63,6 +68,7 @@ def p(*a, **k):
 builtins.print = p
 def report():
     real_print(f'TIMING {label} TOTAL {time.monotonic() - t0:.1f}s; time inside Terminal methods (outermost call):')
+    for n, (c, s) in sorted(sites.items(), key=lambda x: -x[1][1]): real_print(f'TIMING {label}   SITE {n} calls={c} total={s:.1f}s')
     real_print(f'TIMING {label}   pyte feed (screen parsing) calls={feed[0]} total={feed[1]:.1f}s')
     for n, (c, s) in sorted(sends.items()): real_print(f'TIMING {label}   send/{n:42s} calls={c:5d} total={s:6.1f}s')
     for n, (c, s) in sorted(tot.items(), key=lambda x: -x[1][1]): real_print(f'TIMING {label}   {n:24s} calls={c:5d} total={s:6.1f}s')
