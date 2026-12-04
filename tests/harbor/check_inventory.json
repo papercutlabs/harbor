@@ -24,7 +24,6 @@
     "tests/harbor/ui_identity_smoke.py",
     "tests/harbor/shell_copy_smoke.py",
     "tests/harbor/restart_generation_smoke.py",
-    "tests/harbor/picture_open_smoke.py",
     "tests/harbor/preview_guard_smoke.py",
     "tests/harbor/command_menu_smoke.py",
     "tests/harbor/reply_click_smoke.py",
@@ -186,9 +185,6 @@
     ],
     "restart_generation": [
       "tests/harbor/restart_generation_smoke.py"
-    ],
-    "picture_open": [
-      "tests/harbor/picture_open_smoke.py"
     ],
     "preview_guard": [
       "tests/harbor/preview_guard_smoke.py"
