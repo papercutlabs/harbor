@@ -152,7 +152,25 @@ for mode, cols in [('stop', 56), ('reply', 110), ('expire', 56), ('coalesced', 5
         t.expect('unsent draft stays here')
         print(f'PASS {mode}: provider acknowledgement, animation, stable history/composer/draft and real clearing at {cols} columns', flush=True)
 
-with typing_fixture('history') as (t, emit):
+def settled_rows(t, frames):
+    # Page Up near the top of the loaded history also asks for older messages, and Harbor draws again
+    # when that reply is consumed, so the screen right after the key can still change. Wait until Harbor
+    # has drawn nothing for several quiet polls and the rows have stopped changing, then return them.
+    def drawn():
+        return len(frames.read_text().splitlines()) if frames.exists() else 0
+    quiet, last, rows = 0, drawn(), t.screen.display[4:20]
+    end = time.monotonic() + 15
+    while quiet < 5 and time.monotonic() < end:
+        t.pump(.02)
+        now, current = drawn(), t.screen.display[4:20]
+        quiet = quiet + 1 if now == last and current == rows else 0
+        last, rows = now, current
+    assert quiet >= 5, 'History rows never stopped changing:\n' + t.text
+    return rows
+
+with tempfile.TemporaryDirectory(prefix='harbor-typing-frames-') as frames_directory, \
+        typing_fixture('history', extra_env={'HARBOR_TEST_FRAME_LOG': str(Path(frames_directory) / 'frames')}) as (t, emit):
+    frames = Path(frames_directory) / 'frames'
     t.picker('Marina')
     t.expect('Keeping this one')
     t.send('draft during history')
@@ -162,9 +180,9 @@ with typing_fixture('history') as (t, emit):
     assert all(t.screen.buffer[y][x].bold for x in range(t.cols) if t.screen.buffer[y][x].data in '●•')
     t.send(b'\x1b[5~')
     assert not bubble(t), t.text
-    history = t.screen.display[4:20]
+    history = settled_rows(t, frames)
     t.pump(.5)
-    assert history == t.screen.display[4:20]
+    assert history == t.screen.display[4:20], ('History rows moved after they had settled', history, t.screen.display[4:20])
     capture(t, 'history-hidden')
     t.send(b'\x07')
     wait(t, True)
