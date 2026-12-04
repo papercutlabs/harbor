@@ -43,7 +43,11 @@ if (home/'fail-update').exists():raise RuntimeError('fixture preparation failed'
 target=(home/'office/dist/harbor-runtime/bin/harbor').resolve()
 for record in (home/'.office/harbor-windows').iterdir():
     if record.suffix:continue
-    request=Path(str(record)+'.restart');request.write_text('pcl.harbor.restart.v1\\t'+str(target)+'\\n');request.chmod(0o600)
+    request=Path(str(record)+'.restart');staged=Path(str(request)+'.tmp')
+    # Publish whole and private in one step: a running window consumes the request the moment it is private.
+    fd=os.open(staged,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'wb') as out:out.write(('pcl.harbor.restart.v1\\t'+str(target)+'\\n').encode())
+    os.replace(staged,request)
 ''')
         runner=sys.executable
     # An old Desk command format must suffice; no new command row is required for Settings.
