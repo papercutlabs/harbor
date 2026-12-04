@@ -29,6 +29,16 @@ jobs:
       uses: actions/checkout@v5
       with:
         persist-credentials: false
+    - name: Setup Go (hosted tool cache, module cache)
+      # The module files ask for go 1.26 with toolchain go1.27.2. Without this, every run downloaded that toolchain and the modules.
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: lib/wmchat/go/go.mod
+        cache-dependency-path: |
+          **/go.sum
+    - name: Point the build's Go at the cached module directory
+      # lib/wmchat/go/CMakeLists.txt sets GOPATH to a directory inside build/, so without this the toolchain and modules land there and are never cached.
+      run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
     - name: Setup ccache
       id: ccache
       uses: ./.github/actions/setup-ccache

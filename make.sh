@@ -53,6 +53,12 @@ function version_ge() {
   test "$(printf '%s\n' "$@" | sort -V | head -n 1)" == "$2";
 }
 
+# True when a Go of at least 1.23 is already installed (GOTOOLCHAIN=local: never download one to answer).
+function have_go() {
+  command -v go &> /dev/null || return 1
+  version_ge "$(cd / && GOTOOLCHAIN=local go env GOVERSION 2> /dev/null | sed 's/^go//')" "1.23"
+}
+
 # process arguments
 DEPS="0"
 BUILD="0"
@@ -161,8 +167,10 @@ if [[ "${DEPS}" == "1" ]]; then
 
     if [[ "${DISTRO}" == "Ubuntu" ]]; then
       sudo apt update && sudo apt ${YES} install ccache cmake build-essential gperf help2man libreadline-dev libssl-dev libncurses-dev libncursesw5-dev ncurses-doc zlib1g-dev libsqlite3-dev libmagic-dev ${WL_CLIPBOARD} || exiterr "deps failed (${DISTRO}), exiting."
-      sudo apt ${YES} install golang-1.23 || exiterr "deps failed (${DISTRO} apt golang), exiting."
-      sudo update-alternatives --install /usr/bin/go go /usr/lib/go-1.23/bin/go 123 || exiterr "deps failed (${DISTRO} select golang), exiting."
+      if ! have_go; then
+        sudo apt ${YES} install golang-1.23 || exiterr "deps failed (${DISTRO} apt golang), exiting."
+        sudo update-alternatives --install /usr/bin/go go /usr/lib/go-1.23/bin/go 123 || exiterr "deps failed (${DISTRO} select golang), exiting."
+      fi
     elif [[ "${DISTRO}" == "Debian GNU/Linux" ]] || [[ "${DISTRO}" == "Devuan GNU/Linux" ]]; then
       sudo apt update && sudo apt ${YES} install ccache cmake build-essential gperf help2man libreadline-dev libssl-dev libncurses-dev libncursesw5-dev ncurses-doc zlib1g-dev libsqlite3-dev libmagic-dev ${WL_CLIPBOARD} || exiterr "deps failed (${DISTRO}), exiting."
       RELEASE=$(lsb_release -a | grep 'Codename:' | awk -F':' '{print $2}' | awk '{$1=$1;print}')
@@ -215,7 +223,8 @@ if [[ "${DEPS}" == "1" ]]; then
     fi
   elif [[ "${OS}" == "Darwin" ]]; then
     if command -v brew &> /dev/null; then
-      HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install go gperf cmake openssl ncurses ccache readline sqlite libmagic 2> >(grep -vE "already installed|To reinstall|brew reinstall" >&2) || exiterr "deps failed (${OS} brew), exiting."
+      BREW_GO="go"; have_go && BREW_GO=""
+      HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install ${BREW_GO} gperf cmake openssl ncurses ccache readline sqlite libmagic 2> >(grep -vE "already installed|To reinstall|brew reinstall" >&2) || exiterr "deps failed (${OS} brew), exiting."
     elif command -v port &> /dev/null; then
       sudo port -N install go gperf cmake openssl ncurses ccache readline sqlite3 libmagic || exiterr "deps failed (${OS} port), exiting."
     else
