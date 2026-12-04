@@ -45,6 +45,8 @@ def measured_send(self, data, wait=None, paints=.15):
     kind = 'no repaint (gave up after paints)' if gave_up else 'repaint'
     if gave_up and paints:
         fr = sys._getframe(1)
+        while fr.f_code.co_filename.endswith('smoke_timing.py') or fr.f_code.co_filename.endswith('native_smoke.py') and fr.f_code.co_name in ('send', 'click_text', 'picker', 'clear_draft', 'message_tool', 'delivered', 'resize'):
+            fr = fr.f_back
         site = f'{Path(fr.f_code.co_filename).name}:{fr.f_lineno} in {fr.f_code.co_name}'
         sites[site][0] += 1; sites[site][1] += total
     import re
