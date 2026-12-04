@@ -61,7 +61,8 @@ enum
   BackwardWordKey,
   ForwardWordKey,
   UndoKey,
-  RedoKey
+  RedoKey,
+  FindInChatKey // Super-F (⌘F): find in this chat
 };
 bool
 Enabled(const char* setting)
@@ -1754,7 +1755,8 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       break;
     }
     case SearchMessagesNotifyType:
-      SearchResults(std::static_pointer_cast<SearchMessagesNotify>(e));
+      if (!FindResults(std::static_pointer_cast<SearchMessagesNotify>(e)))
+        SearchResults(std::static_pointer_cast<SearchMessagesNotify>(e));
       break;
     case AvailableReactionsNotifyType:
       ReactionResults(std::static_pointer_cast<AvailableReactionsNotify>(e));
@@ -2143,7 +2145,16 @@ Harbor::Draw()
   m_ComposerRows = std::min(std::max(2, std::min(5, m_H / 4)), std::max(2, int(draftLines.size())));
   m_ComposerY = m_H - 4 - m_ComposerRows;
   const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
-  m_Top = 3 + chatY;
+  // Find belongs to the conversation it was opened in; switching conversation closes it.
+  if (m_Find.open && m_Find.key != m_Current)
+  {
+    m_Find = HarborFind();
+    m_FindMessages.clear();
+  }
+  // Find's box takes three rows under the account line, and the history starts below its gap.
+  const bool finding = m_Find.open && c;
+  const int findY = chatY + 2;
+  m_Top = 3 + chatY + (finding ? 3 : 0);
   const bool replyOrEdit = c && (!c->reply.empty() || !c->editing.empty());
   const bool draftImages = c && !c->draftImages.empty() && c->editing.empty();
   // Duet shows staged files as thumbnails, up to four rows above the reply context and composer.
@@ -2404,6 +2415,23 @@ Harbor::Draw()
           col += Width(row.text[j]);
         }
       }
+      // Find marks each match in view in bold, and the match reached in reverse, in the row's own colours.
+      if (finding && !m_Find.query.empty() && !row.header && !row.timestamp && !row.quote &&
+          !(row.text.size() && row.text[0] == 1))
+      {
+        std::wstring lower = row.text, needle = m_Find.query;
+        for (auto& ch : lower) ch = towlower(ch);
+        for (auto& ch : needle) ch = towlower(ch);
+        const bool reached = row.id == m_Find.Reached();
+        for (size_t at = lower.find(needle); at != std::wstring::npos; at = lower.find(needle, at + needle.size()))
+        {
+          const int col = Width(row.text.substr(0, at));
+          if (col >= w - 4) break;
+          attrset(COLOR_PAIR(color) | RoleAttr(color) | A_BOLD | (reached ? A_REVERSE : 0));
+          const auto word = row.text.substr(at, needle.size());
+          mvaddnwstr(y, x + 2 + col, word.c_str(), int(word.size()));
+        }
+      }
       if (row.timestamp && !row.reactions.empty())
         Text(y, x + 2, std::min(w - 4, Width(row.reactions)), row.reactions, color);
       if (row.timestamp)
@@ -2540,7 +2568,7 @@ Harbor::Draw()
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"BUTTONS · ← → move · Enter presses · Esc", Muted);
   else if (!mentions.empty())
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MENTION · ↑↓ · Tab inserts · Esc", Muted);
-  else if (m_Browse)
+  else if (m_Browse && !finding)
     Text(m_H - 2, m_MainX + 2, std::max(1, m_MainW - 21), L"MESSAGES · ↑↓ · Enter", Muted);
   {
     const bool typing = c && !c->draft.empty();
@@ -2624,9 +2652,47 @@ Harbor::Draw()
     const int row = at.row - m_ComposerFirstLine;
     DrawMention(mentions, m_ComposerY + 1 + std::clamp(row, 0, m_ComposerRows - 1), m_MainX + 6 + at.col);
   }
+  if (finding)
+  {
+    // Harbor's dialog box, one line high, fixed under the account line; the chat behind is not dimmed.
+    const int x = m_MainX + 2, w = std::max(12, m_MainW - 4);
+    for (int row = findY; row < findY + 3; ++row)
+      Text(row, x, w, L"", Dialog);
+    Text(findY, x, w, L"╭" + std::wstring(w - 2, L'─') + L"╮", DialogBorder);
+    Text(findY + 2, x, w, L"╰" + std::wstring(w - 2, L'─') + L"╯", DialogBorder);
+    Text(findY + 1, x, 1, L"│", DialogBorder);
+    Text(findY + 1, x + w - 1, 1, L"│", DialogBorder);
+    const std::wstring title = L" Find in this chat ";
+    Text(findY, x + 2, std::min(Width(title), w - 4), title, DialogBorder, true);
+    for (const std::wstring close : { L" [Esc] close ", L" [Esc] " })
+      if (Width(title) + Width(close) + 4 <= w)
+      {
+        Text(findY, x + w - 2 - Width(close), Width(close), close, DialogMuted);
+        break;
+      }
+    const auto keys = HarborFind::Keys(w - 6);
+    if (!keys.empty())
+      Text(findY + 2, x + w - 4 - Width(keys), Width(keys) + 2, L" " + keys + L" ", DialogMuted);
+    const auto count = m_Find.Count();
+    const int countW = Width(count);
+    const int room = std::max(1, w - 4 - (countW ? countW + 2 : 0));
+    const auto& q = m_Find.query;
+    const std::wstring shown = Width(q) < room ? q : L"…" + q.substr(q.size() - std::min(q.size(), size_t(room - 2)));
+    Text(findY + 1, x + 2, room, shown, Dialog);
+    if (countW)
+      Text(findY + 1, x + w - 2 - countW, countW, count,
+           m_Find.failed ? Warning : m_Find.index >= 0 ? Dialog : DialogMuted, m_Find.index >= 0);
+  }
   if (!m_Menu.empty())
     DrawMenu();
-  if (c && m_Menu.empty() && !m_Browse)
+  if (finding && m_Menu.empty())
+  {
+    const auto& q = m_Find.query;
+    const int room = std::max(1, m_MainW - 8 - (m_Find.Count().empty() ? 0 : Width(m_Find.Count()) + 2));
+    move(findY + 1, m_MainX + 4 + std::min(Width(q), room - 1));
+    curs_set(1);
+  }
+  else if (c && m_Menu.empty() && !m_Browse)
   {
     auto point = CursorPoint(draftLayout, std::min(c->cursor, c->draft.size()), c->cursorAtRowEnd);
     int cy = point.row - m_ComposerFirstLine;
@@ -3442,6 +3508,7 @@ Harbor::Help()
       ? Option{ "Latest messages", "Ctrl+G", [this] { CloseMenu(); } }
       : Option{ "Chats / latest messages", "Ctrl+K / Ctrl+G", [this] { CloseMenu(); } },
     { "Browse messages", "Esc · arrows · Enter for actions", [this] { CloseMenu(); } },
+    { "Find in this chat", "⌘F · [Enter] older match · [⇧Enter] newer · Esc closes", [this] { CloseMenu(); } },
     { "Attach / paste", "Ctrl+T files · Ctrl+V clipboard · paste or drop paths", [this] { CloseMenu(); } },
     { "Copy / message tools", "Drag to copy · right-click or Enter for actions", [this] { CloseMenu(); } },
     { "Refresh conversation", "Ctrl+R", [this] { CloseMenu(); } },
@@ -4316,6 +4383,119 @@ Harbor::SearchResults(std::shared_ptr<SearchMessagesNotify> n)
                             std::to_string(n->totalCount),
                           "Refine the search to see older matches",
                           [this] { CloseMenu(); } });
+}
+void
+Harbor::OpenFind()
+{
+  if (!Current() || (m_Find.open && m_Find.key == m_Current))
+    return;
+  HarborTrace::Event("ui.find.open");
+  m_Find.Open(m_Current);
+  m_FindMessages.clear();
+  m_Dirty = true;
+}
+// Each change to the query asks Telegram again; an answer to an older query is ignored by its token.
+void
+Harbor::AskFind()
+{
+  auto it = m_Chats.find(m_Find.key);
+  m_Find.Ask(++m_Token);
+  m_FindMessages.clear();
+  m_Dirty = true;
+  if (!m_Find.token || it == m_Chats.end())
+    return;
+  auto request = std::make_shared<SearchMessagesRequest>();
+  request->chatId = it->second.id;
+  request->query = S(m_Find.query);
+  request->limit = 100;
+  request->token = m_Find.token;
+  Request(it->second.profile, request);
+}
+bool
+Harbor::FindResults(std::shared_ptr<SearchMessagesNotify> n)
+{
+  auto it = m_Chats.find(m_Find.key);
+  if (!m_Find.open || !m_Find.token || n->token != m_Find.token || it == m_Chats.end() ||
+      it->second.profile != n->profileId || it->second.id != n->chatId)
+    return false;
+  std::vector<std::string> ids;
+  for (const auto& m : n->chatMessages)
+  {
+    ids.push_back(m.id);
+    m_FindMessages[m.id] = m;
+  }
+  m_Find.Answer(n->token, n->success, n->totalCount, ids);
+  m_Dirty = true;
+  return true;
+}
+// A step shows the match the way a visited search result is shown: selected, scrolled into view,
+// and remembered so Return to previous position goes back to where reading was.
+void
+Harbor::FindStep(bool older)
+{
+  if (m_Find.matches.empty())
+    return;
+  const std::string id = older ? m_Find.Older() : m_Find.Newer();
+  if (id.empty())
+  {
+    Notify(older ? "No older match" : "No newer match");
+    return;
+  }
+  auto& c = m_Chats[m_Find.key];
+  if (!c.messages.count(id) && m_FindMessages.count(id))
+    Merge(c, { m_FindMessages[id] }, true);
+  Remember(c);
+  c.back.landed = true;
+  c.restoreAnchor.clear();
+  c.selected = id;
+  Select(0);
+}
+bool
+Harbor::FindInput(wint_t k)
+{
+  if (k == FindInChatKey)
+  {
+    if (m_Menu.empty()) OpenFind();
+    return true;
+  }
+  if (!m_Find.open || !m_Menu.empty() || k == KEY_MOUSE || k == KEY_RESIZE)
+    return false;
+  if (k == 27)
+  {
+    // Closing leaves the reached match selected where it is.
+    m_Find = HarborFind();
+    m_FindMessages.clear();
+    return true;
+  }
+  if (k == 13 || k == KEY_ENTER || k == NewlineKey)
+  {
+    FindStep(k != NewlineKey);
+    return true;
+  }
+  auto& q = m_Find.query;
+  const auto before = q;
+  if (k == KEY_BACKSPACE || k == 127 || k == 8)
+  {
+    if (!q.empty()) q.pop_back();
+  }
+  else if (k == DeleteWordKey || k == 23)
+  {
+    while (!q.empty() && iswspace(q.back())) q.pop_back();
+    while (!q.empty() && !iswspace(q.back())) q.pop_back();
+  }
+  else if (k == 21)
+    q.clear();
+  else if (!m_KeyIsSpecial && k >= 32 && k < KEY_MIN)
+    q += wchar_t(k);
+  else if (k > KEY_MAX && k < 0x110000 && (k < FindKey || k > FindInChatKey))
+    q += wchar_t(k);
+  else if (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT || k == KEY_HOME || k == KEY_END ||
+           k == BackwardWordKey || k == ForwardWordKey || k == KEY_DC)
+    return true; // the find line has no caret to move, and the draft below is not being edited
+  else
+    return false; // other keys (Ctrl+G, Page Up, Commands) keep their meaning
+  if (q != before) AskFind();
+  return true;
 }
 void
 Harbor::ReactionChooser(const std::string& key, const std::string& id)
@@ -5632,7 +5812,7 @@ Harbor::KeyPress(wint_t k)
     if (k == 27)
       return;
   }
-  if (MentionKey(k) || ButtonKey(k))
+  if (FindInput(k) || MentionKey(k) || ButtonKey(k))
     return;
   if (m_Picker.enabled && m_Menu == "picker-destination" && k >= '1' && k <= '9')
   {
@@ -5807,7 +5987,7 @@ Harbor::KeyPress(wint_t k)
         m_Filter.clear();
       else if (k >= 32 && k < KEY_MIN)
         m_Filter += wchar_t(k);
-      else if (k > KEY_MAX && k < 0x110000 && (k < FindKey || k > RedoKey))
+      else if (k > KEY_MAX && k < 0x110000 && (k < FindKey || k > FindInChatKey))
         m_Filter += wchar_t(k);
       m_Option = 0;
       m_MenuOffset = 0;
@@ -6096,6 +6276,12 @@ Harbor::Dispatch(HarborInputEvent& event)
     for (auto ch : W(event.text ? event.text : ""))
       KeyPress(ch);
   }
+  else if (event.kind == 3 && m_Find.open && m_Menu.empty())
+  {
+    for (auto ch : W(event.text ? event.text : ""))
+      if (ch != L'\n' && ch != L'\r') m_Find.query += ch;
+    AskFind();
+  }
   else if (event.kind == 3)
     Paste(W(event.text ? event.text : ""));
   else if (event.kind == 4)
@@ -6157,6 +6343,12 @@ Harbor::Dispatch(HarborInputEvent& event)
     else if ((event.mods & 2) && (event.code == 'k' || event.code == 'K'))
     {
       key = FindKey;
+      m_KeyIsSpecial = true;
+    }
+    // Exact decoded Super-F (⌘F, which Duet sends to a chat pane) opens find in this chat.
+    else if (event.mods == 32 && event.code == 'f')
+    {
+      key = FindInChatKey;
       m_KeyIsSpecial = true;
     }
     // Exact decoded Super-O (32) opens Commands; existing Ctrl combinations keep their previous behavior.

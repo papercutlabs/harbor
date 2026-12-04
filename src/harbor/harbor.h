@@ -1,4 +1,5 @@
 #pragma once
+#include "find.h"
 #include "format.h"
 #include "mention.h"
 #include "picker.h"
@@ -395,6 +396,14 @@ private:
   void VisitFailed(Conversation&);
   void StartSearch(const std::string& query, bool pinned);
   void SearchResults(std::shared_ptr<SearchMessagesNotify>);
+  // Find in the open conversation (PCL-1969): Super-F (⌘F) opens its line at the top of the chat.
+  HarborFind m_Find;
+  std::map<std::string, ChatMessage> m_FindMessages; // the answer's messages, merged when a step reaches one
+  void OpenFind();
+  void AskFind();
+  bool FindResults(std::shared_ptr<SearchMessagesNotify>);
+  bool FindInput(wint_t);
+  void FindStep(bool older);
   void ReactionChooser(const std::string& key, const std::string& id);
   void ReactionResults(std::shared_ptr<AvailableReactionsNotify>);
   void CopyCode(const std::wstring&);
