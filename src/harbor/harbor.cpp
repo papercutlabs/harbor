@@ -274,6 +274,15 @@ TestTrace(const std::string& line)
   std::lock_guard<std::mutex> lock(mutex);
   std::ofstream(path, std::ios::app) << TimeUtil::GetCurrentTimeMSec() << ' ' << line << "\n";
 }
+// Offline frame counter: HARBOR_TEST_FRAME_LOG names a file that receives one line per drawn frame, so
+// a test can count frames instead of timing them. Unset, nothing is written.
+void
+TestFrame()
+{
+  static const char* path = getenv("HARBOR_TEST_FRAME_LOG");
+  if (path)
+    std::ofstream(path, std::ios::app) << "frame\n";
+}
 bool
 File(const std::string& p)
 {
@@ -816,6 +825,7 @@ Harbor::Run()
       // queued key or mouse report and prevents the input queue from draining.
       m_LastDraw = TimeUtil::GetCurrentTimeMSec();
       m_Dirty = false;
+      TestFrame();
     }
     ReadInput();
     if (m_Running && !AppUtil::IsTerminateRequested()) TryDeskUpdate();
