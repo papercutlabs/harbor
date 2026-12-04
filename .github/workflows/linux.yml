@@ -33,7 +33,7 @@ jobs:
       id: ccache
       uses: ./.github/actions/setup-ccache
     - name: Install build tools, build, run ctest, write man page, install (make.sh all)
-      run: ./make.sh all -y
+      run: bash .github/phase-times.sh
     - name: Smoke (side by side) - popup hierarchy, command keys, warm host protocol, warm handoff, word navigation, session check, composer rows, cursor click
       # Eight scripts side by side. word_navigation_smoke used to run session check, composer rows and cursor
       # click one after another inside itself (about 85 s on Linux, 113 s on macOS); they now run alongside it.
