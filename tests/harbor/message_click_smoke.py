@@ -38,12 +38,14 @@ def point(t, text):
                 return x, y
     raise AssertionError(f'Missing {text!r}:\n{t.text}')
 
-def mouse(t, p, action):
+def mouse(t, p, action, paints=0):
+    # A press or drag draws nothing, and a release is followed by a wait on what it caused, so by default
+    # none waits out send's blind pause. A caller that asserts that nothing happened passes .15.
     x, y = p
-    t.send(f'\x1b[<{32 if action == "drag" else 0};{x+1};{y+1}{"m" if action == "up" else "M"}')
+    t.send(f'\x1b[<{32 if action == "drag" else 0};{x+1};{y+1}{"m" if action == "up" else "M"}', paints=paints)
 
-def click(t, p):
-    mouse(t, p, 'down'); mouse(t, p, 'up'); t.pump(.2)
+def click(t, p, paints=0):
+    mouse(t, p, 'down'); mouse(t, p, 'up', paints); t.pump(.2)
 
 for cols in (42, 110):
     config = work / f'config-{cols}'
@@ -67,7 +69,7 @@ for cols in (42, 110):
         for text in ('PcL', 'shelf', 'rewrite', 'draft', 'wrapped', 'words'):
             count = len(opened_urls())
             p = point(t, text)
-            mouse(t, p, 'down')
+            mouse(t, p, 'down', .15)
             assert len(opened_urls()) == count, 'Press must wait for release to distinguish dragging'
             mouse(t, p, 'up'); t.pump(.2)
             expect_opened(count, ['https://example.com/shelf?view=full'])
@@ -82,7 +84,7 @@ for cols in (42, 110):
             expect_opened(count, ['https://example.com/wide'])
         count = len(opened_urls())
         for text in ('Read', 'now.', '▒▒▒', 'Normal underlined'):
-            click(t, point(t, text))
+            click(t, point(t, text), .15)
         assert len(opened_urls()) == count
         click(t, point(t, 'local link')); t.expect('cannot be opened safely')
         assert len(opened_urls()) == count
@@ -116,7 +118,7 @@ for cols in (42, 110):
         assert len(opened_urls()) == count
         # Dragging on the file row must not save or open.
         x,y = point(t, 'new-shelf.md')
-        mouse(t,(x,y),'down'); mouse(t,(x+3,y),'drag'); mouse(t,(x+3,y),'up')
+        mouse(t,(x,y),'down'); mouse(t,(x+3,y),'drag'); mouse(t,(x+3,y),'up',.15)
         assert not (downloads / 'new-shelf_2.md').exists()
         assert len(opened_urls()) == count
         if cols == 110:

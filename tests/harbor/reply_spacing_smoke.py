@@ -24,7 +24,8 @@ def menu(t,text):
     x,y=find();click(t,x+1,y)
 
 def click(t,x,y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M');t.send(f'\x1b[<0;{x+1};{y+1}m')
+    # Both reports draw nothing that a caller reads before its own wait, so neither waits out send's blind pause.
+    t.send(f'\x1b[<0;{x+1};{y+1}M',paints=0);t.send(f'\x1b[<0;{x+1};{y+1}m',paints=0)
 
 def setting(t,field,value):
     t.send(b'\x0f');menu(t,'Settings');menu(t,field);menu(t,value)

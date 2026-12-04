@@ -9,9 +9,11 @@ KEYS = [b'\x15', b'\x1b[127;9u']  # legacy Ctrl+U and Kitty Super+Backspace
 NEWLINE = b'\x1b[13;2u'
 
 
-def click(t, x, y):
-    t.send(f'\x1b[<0;{x+1};{y+1}M')
-    t.send(f'\x1b[<0;{x+1};{y+1}m')
+def click(t, x, y, paints=0):
+    # The press draws nothing. The release is followed by another input or a wait, except where a caller
+    # reads the screen at once and passes .15.
+    t.send(f'\x1b[<0;{x+1};{y+1}M', paints=0)
+    t.send(f'\x1b[<0;{x+1};{y+1}m', paints=paints)
 
 
 def reset(t, text):
@@ -204,7 +206,7 @@ for cols in (34, 50, 112):
             start = next(i for i, ch in enumerate(line) if ch in 'abcdefghij')
             shown = line[start:]
             last = len(line) - 1
-            click(t, last, y)
+            click(t, last, y, .15)
             assert t.screen.cursor.y == y, ('row-end affinity', cols, t.text)
             t.send('X')
             # X wraps, so observe it on the following row then remove it.
