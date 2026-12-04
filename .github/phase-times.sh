@@ -6,15 +6,12 @@ ph() { echo "PHASE $1: $((SECONDS - P)) s"; P=$SECONDS; }
 J=$(nproc)
 mkdir -p build; cd build
 cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local; ph "configure (cmake)"
-echo "targets:"; make help | grep -iE "cgo|td|sg|wm|tg|nchat|harbor" | head -30
 cmd="make -s -j$J"
 G=$($cmd help 2>/dev/null | true; make help | sed -n 's/^\.\.\. //p' | grep -E '^cgo' | tr '\n' ' ')
 echo "go targets: $G"
 if [ -n "$G" ]; then $cmd $G; fi; ph "Go (cgo) build: $G"
-TD=$(make help | sed -n 's/^\.\.\. //p' | grep -iE '^(td|tdjson|tdutils)' | tr '\n' ' ')
-echo "td targets: $TD"
-if [ -n "$TD" ]; then $cmd $TD; fi; ph "tdlib build: $TD"
-$cmd; ph "remaining C++ compile and link"
+ccache -z >/dev/null; ccache -s | grep -E "Hits|Misses" | head -2
+$cmd; ph "everything else: tdlib, C++ compile, link"; ccache -s | grep -E "Hits|Misses" | head -2
 cd ..
 ctest_dir=build; (cd build && ctest --output-on-failure); ph "ctest"
 help2man -n "ncurses chat" -N -o src/nchat.1 ./build/bin/nchat || true; ph "man page"
