@@ -26,8 +26,9 @@ def option(t,title,label):
 def click(t,title,label):
     wait(t,lambda:option(t,title,label) is not None,f'{title} option {label}')
     x,y=option(t,title,label)
-    t.send(f'\x1b[<0;{x+2};{y+1}M')
-    t.send(f'\x1b[<0;{x+2};{y+1}m')
+    # Every caller waits on the popup's next state (closed, or the next option) rather than on this release.
+    t.send(f'\x1b[<0;{x+2};{y+1}M',paints=0)
+    t.send(f'\x1b[<0;{x+2};{y+1}m',paints=0)
 
 def closed(t):
     wait(t,lambda:frame(t) is None,'Popup closed')
