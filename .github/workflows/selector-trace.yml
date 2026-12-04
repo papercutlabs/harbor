@@ -1,0 +1,66 @@
+name: Selector trace
+
+# After a merge, runs every smoke script once under a tracer that records each repo file it opens and
+# the programs it starts, then fails if tests/harbor/select_checks.py would skip a script when one of
+# those files changes (PCL-1648, principle 3). Its own check: no release or deploy job waits on it,
+# and a script that fails here does not fail it, only a gap in the selector does.
+on:
+  push:
+    branches:
+      - master
+      - main
+    paths-ignore:
+      - 'doc/**'
+      - '**/*.md'
+  pull_request:
+    paths:
+      - '.github/workflows/selector-trace.yml'
+      - 'tests/harbor/select_checks.py'
+      - 'tests/harbor/check_selector.py'
+      - 'tests/harbor/trace_opens.py'
+      - 'tests/harbor/smoke_scripts.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selector-trace:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Setup Go (hosted tool cache, module cache)
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: lib/wmchat/go/go.mod
+        cache-dependency-path: |
+          **/go.sum
+    - name: Point the build's Go at the cached module directory
+      run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+    - name: Setup ccache
+      id: ccache
+      uses: ./.github/actions/setup-ccache
+    - name: Install build tools and build
+      run: ./make.sh deps build -y
+    - name: Run every smoke script under the tracer
+      env:
+        HARBOR_EXECUTABLE: ${{ github.workspace }}/build/bin/harbor
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: |
+        python3 -m venv "$RUNNER_TEMP/harbor-smoke-venv"
+        py="$RUNNER_TEMP/harbor-smoke-venv/bin/python"
+        "$py" -m pip install -r tests/harbor/requirements.txt
+        mkdir -p "$RUNNER_TEMP/trace"
+        scripts="$(cat tests/harbor/smoke_scripts.txt)"
+        for s in $scripts; do
+          ( "$py" -B tests/harbor/trace_opens.py "$RUNNER_TEMP/trace/$s.trace" "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.log" 2>&1 || echo "$s exited $?" ) &
+        done
+        wait
+    - name: Check the selector against the trace
+      run: python3 tests/harbor/check_selector.py "$RUNNER_TEMP/trace"
