@@ -92,9 +92,25 @@ class Terminal:
             os.execv(str(exe), [str(exe), '--demo', '-d', self.config] + list(args or []))
         os.close(slave)
         try: self.expect(ready, timeout=10)
+        except AssertionError as error:
+            trace = self.startup_trace(extra_env)
+            self.close()
+            raise AssertionError(f'{error}\nHarbor operational trace of this window (pid {self.pid}) and its session backend:\n{trace}') from None
         except Exception:
             self.close()
             raise
+
+    def startup_trace(self, extra_env):
+        # A start-up failure shows only what the screen had; Harbor's own trace says why it stopped.
+        state = (extra_env or {}).get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')
+        try: rows = [line for line in (Path(state) / 'harbor/operational.jsonl').read_text(errors='replace').splitlines() if line.startswith('{')]
+        except OSError as error: return f'no trace readable: {error}'
+        pids = {str(self.pid)}
+        for line in rows:
+            if f'"pid":{self.pid},' in line.replace(' ', '') or f'"pid":"{self.pid}"' in line.replace(' ', ''):
+                for found in re.findall(r'child_pid\W+(\d+)', line): pids.add(found)
+        mine = [line for line in rows if any(re.search(r'"pid"\s*:\s*"?' + pid + r'\b', line) for pid in pids)]
+        return '\n'.join(mine[-60:]) or 'no trace rows for this window'
 
     @property
     def text(self): return '\n'.join(self.screen.display)
