@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         auth_config = root / 'auth-config'
         auth_env = dict(env, HARBOR_DEMO_AUTH='1')
         auth_env.pop('HARBOR_DEMO_FAIL_SEND_INDEX', None)
-        a = Terminal(config_dir=auth_config, extra_env=auth_env); windows.append(a)
+        a = Terminal(config_dir=auth_config, extra_env=auth_env, ready='Enter authentication code'); windows.append(a)
         a.expect('Enter authentication code', timeout=8)
         a.send('12345\r', .5)
         a.expect('Ctrl+/ Commands', timeout=8)
@@ -276,7 +276,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         death_config = root / 'auth-death'
         death_log = root / 'auth-death.log'
         death_env = dict(auth_env, HARBOR_DEMO_REQUEST_LOG=str(death_log), HARBOR_DEMO_AUTH_PASSWORD='1')
-        a = Terminal(config_dir=death_config, extra_env=death_env); windows.append(a)
+        a = Terminal(config_dir=death_config, extra_env=death_env, ready='Enter authentication code'); windows.append(a)
         a.expect('Enter authentication code', timeout=8)
         b = Terminal(config_dir=death_config, extra_env=death_env); windows.append(b)
         pid = int(backends(death_config)[0].split()[0])
