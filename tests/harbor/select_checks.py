@@ -62,7 +62,7 @@ def select(changed):
     everything = list(all_scripts())
     smoke, ctest = set(), False
     for path in changed:
-        if path.endswith(".md") or path.startswith("doc/"):
+        if (path.endswith(".md") or path.startswith("doc/")) and not path.startswith("tests/"):
             continue
         if path.startswith(TESTS) and path.endswith(".py") and path != TESTS + "smoke_scripts.txt":
             smoke |= {s for s in everything if path in closure(TESTS + s + ".py")}

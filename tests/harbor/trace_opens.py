@@ -24,6 +24,8 @@ def hook(event, args):
             log.write(f"open {path}\n")
     elif event == "os.exec":
         log.write(f"exec {os.path.abspath(os.fsdecode(args[0]))}\n")
+    elif event == "subprocess.Popen" and args[0]:
+        log.write(f"exec {os.path.abspath(os.fsdecode(args[0]))}\n")
 
 
 sys.addaudithook(hook)
