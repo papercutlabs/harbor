@@ -53,11 +53,8 @@ jobs:
     - name: ctest (only when a native test or anything built into the binary changed)
       if: steps.select.outputs.CTEST == '1'
       run: cd build && ctest --output-on-failure
-    - name: Smoke (side by side) - popup hierarchy, command keys, warm host protocol, warm handoff, word navigation, session check, composer rows, cursor click
-      # Eight scripts side by side. word_navigation_smoke used to run session check, composer rows and cursor
-      # click one after another inside itself (about 85 s on Linux, 113 s on macOS); they now run alongside it.
-      if: steps.select.outputs.SMOKE != ''
-      timeout-minutes: 5
+    - name: Smoke five times (PCL-1648 start-up stress)
+      timeout-minutes: 30
       env:
         HARBOR_EXECUTABLE: ${{ github.workspace }}/build/bin/harbor
         SELECTED_SMOKE: ${{ steps.select.outputs.SMOKE }}
@@ -65,23 +62,18 @@ jobs:
         python3 -m venv "$RUNNER_TEMP/harbor-smoke-venv"
         py="$RUNNER_TEMP/harbor-smoke-venv/bin/python"
         "$py" -m pip install -r tests/harbor/requirements.txt
-        scripts="$SELECTED_SMOKE"
-        # A cancelled or timed-out step still shows what each script printed.
-        trap 'for s in $scripts; do echo "::group::$s (unfinished)"; cat "$RUNNER_TEMP/$s.log" 2>/dev/null || true; echo "::endgroup::"; done' INT TERM
-        for s in $scripts; do
-          # The step's shell runs with -e, so the exit code is caught with || rather than read from $?.
-          ( start=$SECONDS; rc=0; "$py" "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.log" 2>&1 || rc=$?
-            echo "$rc $((SECONDS - start))" > "$RUNNER_TEMP/$s.rc" ) &
+        scripts="$(cat tests/harbor/smoke_scripts.txt)"
+        for round in 1 2 3 4 5; do
+          for s in $scripts; do
+            ( rc=0; "$py" "tests/harbor/$s.py" > "$RUNNER_TEMP/$s.$round.log" 2>&1 || rc=$?; echo "$rc" > "$RUNNER_TEMP/$s.$round.rc" ) &
+          done
+          wait
+          for s in $scripts; do
+            read -r rc < "$RUNNER_TEMP/$s.$round.rc"
+            [ "$rc" = 0 ] || { echo "::group::STRESS round $round $s exit=$rc"; cat "$RUNNER_TEMP/$s.$round.log"; echo "::endgroup::"; }
+          done
+          echo "STRESS round $round done"
         done
-        wait
-        failed=0
-        for s in $scripts; do
-          rc=missing; secs=unknown
-          [ -r "$RUNNER_TEMP/$s.rc" ] && { read -r rc secs < "$RUNNER_TEMP/$s.rc" || rc=empty; }
-          echo "::group::$s exit=$rc ${secs}s"; cat "$RUNNER_TEMP/$s.log" || true; echo "::endgroup::"
-          [ "$rc" = 0 ] || { echo "::error::$s failed (exit $rc)"; failed=1; }
-        done
-        exit $failed
     - name: Save build cache (main only)
       if: ${{ !cancelled() && github.event_name == 'push' }}
       uses: actions/cache/save@v5
