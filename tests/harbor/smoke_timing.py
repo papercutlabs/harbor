@@ -16,6 +16,38 @@ def wrap(name):
             if depth[0] == 0:
                 tot[name][0] += 1; tot[name][1] += time.monotonic() - s
     setattr(T, name, f)
+feed = [0, 0.0]
+_feed = native_smoke.HarborStream.feed
+def timed_feed(self, *a, **k):
+    s = time.monotonic()
+    try: return _feed(self, *a, **k)
+    finally: feed[0] += 1; feed[1] += time.monotonic() - s
+native_smoke.HarborStream.feed = timed_feed
+import os
+sends = defaultdict(lambda: [0, 0.0])
+def measured_send(self, data, wait=None, paints=.15):
+    before = len(self.raw); start = time.monotonic()
+    os.write(self.master, data.encode() if isinstance(data, str) else data)
+    if wait is not None: return self.pump(wait)
+    deadline = start + (3 if paints is True else paints)
+    gave_up = False
+    while len(self.raw) == before:
+        if time.monotonic() >= deadline:
+            if paints is not True: gave_up = True; break
+            raise AssertionError((f'waited 3 s after input {data!r}', self.text))
+        self.pump(.01)
+    first = time.monotonic() - start
+    while True:
+        seen = len(self.raw); self.pump(.02)
+        if len(self.raw) == seen: break
+    total = time.monotonic() - start
+    kind = 'no repaint (gave up after paints)' if gave_up else 'repaint'
+    sends[kind][0] += 1; sends[kind][1] += total
+    if not gave_up:
+        sends['  of which: wait to first output'][0] += 1; sends['  of which: wait to first output'][1] += first
+        sends['  of which: wait for the frame to end'][0] += 1; sends['  of which: wait for the frame to end'][1] += total - first
+    return self.text
+T.send = measured_send
 for n in ('__init__', 'send', 'expect', 'expect_gone', 'picker', 'click_text', 'delivered', 'snapshot', 'close', 'wait_backend_shutdown', 'pump', 'resize'):
     if hasattr(T, n): wrap(n)
 t0 = time.monotonic(); last = [t0]; label = Path(sys.argv[1]).stem
@@ -26,6 +58,8 @@ def p(*a, **k):
 builtins.print = p
 def report():
     real_print(f'TIMING {label} TOTAL {time.monotonic() - t0:.1f}s; time inside Terminal methods (outermost call):')
+    real_print(f'TIMING {label}   pyte feed (screen parsing) calls={feed[0]} total={feed[1]:.1f}s')
+    for n, (c, s) in sends.items(): real_print(f'TIMING {label}   send/{n:42s} calls={c:5d} total={s:6.1f}s')
     for n, (c, s) in sorted(tot.items(), key=lambda x: -x[1][1]): real_print(f'TIMING {label}   {n:24s} calls={c:5d} total={s:6.1f}s')
 atexit.register(report)
 sys.argv = sys.argv[1:]
