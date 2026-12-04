@@ -1,5 +1,5 @@
 """Reply quote clicks use the native jump/fetch/return route in disposable demos.
-No principal profiles, network accounts, clipboard or external opener are used.
+No principal profiles, network accounts, clipboard or external opener are used. (scoping proof)
 """
 import json
 import tempfile
