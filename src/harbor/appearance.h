@@ -396,9 +396,16 @@ public:
       changed = true;
     if (changed) ArmFile(); // a replaced file is a new file to watch
 #else
-    char buffer[4096];
-    while (read(m_Queue, buffer, sizeof buffer) > 0)
-      changed = true;
+    // Only events naming the appearance file count; other files in the directory change while composing.
+    alignas(struct inotify_event) char buffer[4096];
+    ssize_t n;
+    while ((n = read(m_Queue, buffer, sizeof buffer)) > 0)
+      for (char* at = buffer; at < buffer + n;)
+      {
+        const auto* event = reinterpret_cast<const struct inotify_event*>(at);
+        if (event->len > 0 && std::string(event->name) == FileName) changed = true;
+        at += sizeof(struct inotify_event) + event->len;
+      }
 #endif
     return changed;
   }

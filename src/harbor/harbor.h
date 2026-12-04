@@ -317,6 +317,11 @@ private:
   static std::vector<std::string> MentionKeys();
   // Members of each group conversation (by Key), from the backend; typing @ there suggests them.
   std::map<std::string, std::vector<HarborMention::Member>> m_Members;
+  // Kept when a member list arrives, so sending and the arrow keys never walk it: the name-to-id index used to
+  // find mentions in a sent text, the widest entry of the popup, and a count that changes with every new list.
+  std::map<std::string, std::map<std::string, std::string>> m_MemberNames;
+  std::map<std::string, int> m_MemberContent;
+  int m_MembersRev = 0;
   // The open suggestion list: the "@" it began at in that conversation's draft and the chosen row.
   struct MentionList
   {
@@ -325,10 +330,15 @@ private:
     size_t at = 0;
     int option = 0, offset = 0;
     std::wstring query;
+    // The matches for cacheQuery over the member list of revision cacheRev, recomputed only when either changes.
+    std::vector<const HarborMention::Member*> matches;
+    std::wstring cacheQuery;
+    std::string cacheKey;
+    int cacheRev = -1;
   } m_Mention;
   void OpenMention();
   void RequestMembers(const Conversation&);
-  std::vector<const HarborMention::Member*> MentionMatches();
+  const std::vector<const HarborMention::Member*>& MentionMatches();
   bool MentionKey(wint_t);
   void DrawMention(const std::vector<const HarborMention::Member*>&, int atY, int atX);
   // Optional Desk entries named by HARBOR_DESK_COMMANDS, each run as an argv child on this same terminal.

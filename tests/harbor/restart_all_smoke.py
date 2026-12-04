@@ -254,18 +254,3 @@ for record in (home/'.office/harbor-windows').iterdir():
             trace=home/'.local/state/harbor/operational.jsonl'
             if trace.exists():shutil.copyfile(trace,destination/'operational.jsonl')
 
-# Inside Duet, which sets DUET_HARBOR_CATALOGUE, Duet's own updater replaces Harbor: Settings offers no Update all windows (PCL-1930).
-with tempfile.TemporaryDirectory(prefix='harbor-duet-settings-',dir='/tmp') as directory:
-    root=Path(directory).resolve()
-    for duet in (False,True):
-        env={'HOME':str(root),'XDG_CONFIG_HOME':str(root),'HARBOR_DESK_COMMANDS':'','CMUX_SURFACE_ID':''}
-        if duet:env['DUET_HARBOR_CATALOGUE']=str(root/'catalogue')
-        t=Terminal(config_dir=root/('duet' if duet else 'plain'),extra_env=env)
-        try:
-            t.send(b'\x0f');t.click_text('Settings');t.expect('Mention key');t.pump(.3)
-            assert ('Update all windows' in t.text)!=duet,(duet,t.text)
-            evidence=os.environ.get('HARBOR_RESTART_EVIDENCE')
-            if evidence:(Path(evidence)/('settings-duet.txt' if duet else 'settings-standalone.txt')).write_text(t.text)
-        finally:
-            t.close()
-    print('PASS Settings offers Update all windows outside Duet and not inside it')

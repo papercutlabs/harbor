@@ -59,7 +59,7 @@ which Ghostty draws itself; pick Square in a terminal whose font lacks them.
 
 The `@` list shows the group's members whose display name, any word of it, or username begins with what follows
 the `@`, ignoring case. Choosing one inserts `@Name`, or `@[Name With Spaces]`, which is sent as a Telegram mention of
-that member by user id, so they are notified; the sent text shows their first name. The list closes when a space
+that member by user id, so they are notified; the sent text shows their whole name. The list closes when a space
 leaves nothing matching, and Enter with no list sends as before. It lists up to 200 members, the first that Telegram
 returns for the group. A Harbor session older than 0.1.41 shows no list.
 

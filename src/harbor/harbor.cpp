@@ -1393,7 +1393,19 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         auto username = n->usernames.find(contact.id);
         members.push_back({ contact.id, W(contact.name), username == n->usernames.end() ? L"" : W(username->second) });
       }
-      m_Members[Key(p, n->chatId)] = std::move(members);
+      const auto key = Key(p, n->chatId);
+      auto& names = m_MemberNames[key];
+      names.clear();
+      int content = 0;
+      for (const auto& member : members)
+      {
+        names[S(member.name)] = member.id;
+        content = std::max(content, Width(member.name) +
+                                      (member.username.empty() ? 0 : 2 + Width(L"@" + member.username)));
+      }
+      m_MemberContent[key] = content;
+      m_Members[key] = std::move(members);
+      ++m_MembersRev;
       m_Dirty.value = true; // the suggestion list redraws; message rows keep their layout
       break;
     }
@@ -2127,7 +2139,7 @@ Harbor::Draw()
   int textWidth = std::max(1, m_MainW - 11);
   auto draftLayout = Layout(c ? c->draft : L"", textWidth);
   auto& draftLines = draftLayout.lines;
-  const auto mentions = MentionMatches();
+  const auto& mentions = MentionMatches();
   m_ComposerRows = std::min(std::max(2, std::min(5, m_H / 4)), std::max(2, int(draftLines.size())));
   m_ComposerY = m_H - 4 - m_ComposerRows;
   const int chatY = stripHeight + ((stripHeight || m_CommandHint == 8) ? 1 : 0);
@@ -2929,13 +2941,8 @@ Harbor::Send()
   m.text = S(c->draft);
   m.richText.clear();
   m.mentions.clear();
-  if (auto members = m_Members.find(m_Current); members != m_Members.end())
-  {
-    std::map<std::string, std::string> names;
-    for (const auto& member : members->second)
-      names[S(member.name)] = member.id;
-    m.mentions = HarborMention::Parse(m.text, names);
-  }
+  if (auto names = m_MemberNames.find(m_Current); names != m_MemberNames.end())
+    m.mentions = HarborMention::Parse(m.text, names->second);
   m.quotedId = c->reply;
   m.quotedChatId = c->id;
   if (!c->reply.empty())
@@ -3290,7 +3297,6 @@ Harbor::StartAppearance()
 void
 Harbor::Settings()
 {
-  LoadAppearance();
   m_Menu = "settings";
   m_Filter.clear(); m_Option = 0; m_MenuOffset = 0;
   const std::vector<std::string> quotes = { "Plain", "Left rule", "Shaded" };
@@ -4892,35 +4898,54 @@ Harbor::OpenMention()
 }
 // The members the text between the "@" and the caret suggests. The list closes when the caret leaves the
 // mention, the "@" goes, a line breaks, or a space leaves nothing matching. Empty while members are loading.
-std::vector<const HarborMention::Member*>
+const std::vector<const HarborMention::Member*>&
 Harbor::MentionMatches()
 {
-  std::vector<const HarborMention::Member*> out;
   auto& s = m_Mention;
+  auto& out = s.matches;
   if (!s.open)
+  {
+    out.clear();
+    s.cacheRev = -1;
     return out;
+  }
   auto* c = Current();
   if (!c || s.key != m_Current || !m_Menu.empty() || m_Browse || m_ButtonFocus.on || s.at >= c->draft.size() ||
       c->draft[s.at] != L'@' || c->cursor <= s.at || c->cursor > c->draft.size())
   {
     s.open = false;
+    out.clear();
+    s.cacheRev = -1;
     return out;
   }
   const auto query = c->draft.substr(s.at + 1, c->cursor - s.at - 1);
   if (query.find(L'\n') != std::wstring::npos)
   {
     s.open = false;
+    out.clear();
+    s.cacheRev = -1;
     return out;
   }
   auto members = m_Members.find(s.key);
   if (members == m_Members.end())
+  {
+    out.clear();
+    s.cacheRev = -1;
     return out;
-  for (const auto& member : members->second)
-    if (HarborMention::Matches(query, member))
-      out.push_back(&member);
+  }
+  if (s.cacheRev != m_MembersRev || s.cacheKey != s.key || s.cacheQuery != query)
+  {
+    out.clear();
+    for (const auto& member : members->second)
+      if (HarborMention::Matches(query, member))
+        out.push_back(&member);
+    s.cacheRev = m_MembersRev, s.cacheKey = s.key, s.cacheQuery = query;
+  }
   if (out.empty() && query.find_first_of(L" \t") != std::wstring::npos)
   {
     s.open = false;
+    out.clear();
+    s.cacheRev = -1;
     return out;
   }
   if (query != s.query)
@@ -4940,7 +4965,7 @@ Harbor::MentionKey(wint_t k)
   if (k == KEY_MOUSE || k == KEY_RESIZE)
     return false;
   auto* c = Current();
-  const auto matches = MentionMatches();
+  const auto& matches = MentionMatches();
   auto& s = m_Mention;
   if (matches.empty())
   {
@@ -4949,7 +4974,7 @@ Harbor::MentionKey(wint_t k)
       return false;
     if (auto known = m_Members.find(m_Current); known != m_Members.end() && known->second.empty())
     {
-      Notify("No group members to mention in this chat");
+      Notify("Mentions need a group conversation. Press Ctrl+K to choose a group, then type @.");
       return true;
     }
     c->cursor = std::min(c->cursor, c->draft.size());
@@ -4996,9 +5021,7 @@ Harbor::DrawMention(const std::vector<const HarborMention::Member*>& matches, in
     s.offset = s.option - rows + 1;
   s.offset = std::clamp(s.offset, 0, std::max(0, count - rows));
   auto handle = [](const HarborMention::Member& m) { return m.username.empty() ? std::wstring() : L"@" + m.username; };
-  int content = 0;
-  for (const auto& member : m_Members[s.key])
-    content = std::max(content, Width(member.name) + (member.username.empty() ? 0 : 2 + Width(handle(member))));
+  const int content = m_MemberContent[s.key];
   const int width = std::clamp(content + 4, std::min(28, m_MainW - 4), std::max(8, std::min(56, m_MainW - 4)));
   const int x = std::clamp(atX - 2, m_MainX + 2, std::max(m_MainX + 2, m_MainX + m_MainW - 2 - width));
   const int bottom = atY - 1, top = bottom - rows - 1;

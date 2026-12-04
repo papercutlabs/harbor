@@ -618,7 +618,7 @@ Connection::Send(const std::string& p_ProfileId, std::shared_ptr<RequestMessage>
   if (m_Ended || m_Stopping) { HarborTrace::Request("request.rejected_closed", p_Request, m_Id); return false; }
   // An older backend would close this window's session on a request type it cannot decode.
   if (p_Request->GetMessageType() == GetGroupMembersRequestType && !m_Members)
-  { HarborTrace::Request("request.rejected_backend", p_Request, m_Id); return false; }
+  return false;
   if (!HarborWire::EncodeRequest(p_Request, encoded))
   {
     HarborTrace::Request("request.rejected_encoding", p_Request, m_Id);

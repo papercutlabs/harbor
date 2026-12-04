@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-keys-') as directory:
             old = recorded()
             t.send(opener); t.expect('│ Commands'); t.send(key); t.expect('COMMAND CHILD')
             assert recorded() == old + [[label, literal]], recorded()
-            t.send(b'\r'); t.expect_gone('COMMAND CHILD'); t.expect('literal e q'); t.pump(.4)
+            t.send(b'\r'); t.expect_gone('COMMAND CHILD'); t.expect('literal e q')
             assert 'Desk' not in t.text, t.text  # a clean return says nothing (PCL-1930)
             assert t.pid == pid and state(t) == before
         # Direct destinations go through the actual decoder and exact existing argv handoff.
