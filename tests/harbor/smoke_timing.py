@@ -42,6 +42,11 @@ def measured_send(self, data, wait=None, paints=.15):
         if len(self.raw) == seen: break
     total = time.monotonic() - start
     kind = 'no repaint (gave up after paints)' if gave_up else 'repaint'
+    import re
+    raw = data if isinstance(data, str) else data.decode('latin1')
+    m = re.match(r'\x1b\[<(\d+);\d+;\d+([Mm])', raw)
+    what = (f'mouse b={m.group(1)} {"press" if m.group(2)=="M" else "release"}' if m else ('key ' + repr(raw[:12])))
+    sends[('give-up: ' if gave_up else 'drew:    ') + what][0] += 1; sends[('give-up: ' if gave_up else 'drew:    ') + what][1] += total
     sends[kind][0] += 1; sends[kind][1] += total
     if not gave_up:
         sends['  of which: wait to first output'][0] += 1; sends['  of which: wait to first output'][1] += first
@@ -59,7 +64,7 @@ builtins.print = p
 def report():
     real_print(f'TIMING {label} TOTAL {time.monotonic() - t0:.1f}s; time inside Terminal methods (outermost call):')
     real_print(f'TIMING {label}   pyte feed (screen parsing) calls={feed[0]} total={feed[1]:.1f}s')
-    for n, (c, s) in sends.items(): real_print(f'TIMING {label}   send/{n:42s} calls={c:5d} total={s:6.1f}s')
+    for n, (c, s) in sorted(sends.items()): real_print(f'TIMING {label}   send/{n:42s} calls={c:5d} total={s:6.1f}s')
     for n, (c, s) in sorted(tot.items(), key=lambda x: -x[1][1]): real_print(f'TIMING {label}   {n:24s} calls={c:5d} total={s:6.1f}s')
 atexit.register(report)
 sys.argv = sys.argv[1:]
