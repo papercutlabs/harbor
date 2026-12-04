@@ -66,7 +66,7 @@ if '--context-only' not in sys.argv:
                         point=ready_caret(t,'kept compact draft',len('kept compact draft')-2)
                         before=t.screen.display[:110]
                         x=cols-6 if appearance=='Shaded' else next(i for i,ch in enumerate(lines[0]) if not ch.isspace())+2
-                        t.send(f'\x1b[<0;{x+1};{end+1}M',wait=.05);t.send(f'\x1b[<0;{x+1};{end+1}m')
+                        t.send(f'\x1b[<0;{x+1};{end+1}M');t.send(f'\x1b[<0;{x+1};{end+1}m')
                         t.expect('Showing the message');t.send(b'\x0f');click(t,'Commands','Return to previous position');closed(t)
                         wait(t,lambda:body in t.text and not any('╭' in s and '╮' in s for s in t.screen.display),'Return')
                         assert t.screen.display[:110]==before,t.text

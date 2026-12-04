@@ -24,9 +24,9 @@ def point(t, text):
 
 def drag(t, a, b):
     (x, y), (xx, yy) = a, b
-    t.send(f'\x1b[<0;{x+1};{y+1}M', wait=.05)
-    t.send(f'\x1b[<32;{xx+1};{yy+1}M', wait=.1)
-    t.send(f'\x1b[<0;{xx+1};{yy+1}m', wait=.4)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
+    t.send(f'\x1b[<32;{xx+1};{yy+1}M')
+    t.send(f'\x1b[<0;{xx+1};{yy+1}m')
     t.expect('Copied selection')
 
 source = ('## Steps\n1. First step wraps across the narrow terminal width\n2. Second step\n\n'

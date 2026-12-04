@@ -7,10 +7,10 @@ try:
     # Exercise both decoded SGR wheel directions in the real native binary.
     # Several events move past blank/continuation rows, so message IDs must change.
     latest=[row.strip() for row in t.screen.display if 'Note ' in row]
-    for _ in range(8): t.send(b'\x1b[<64;30;12M',wait=.1)
+    for _ in range(8): t.send(b'\x1b[<64;30;12M')
     scrolled=[row.strip() for row in t.screen.display if 'Note ' in row]
     assert scrolled!=latest, 'SGR wheel-up did not move history'
-    for _ in range(8): t.send(b'\x1b[<65;30;12M',wait=.1)
+    for _ in range(8): t.send(b'\x1b[<65;30;12M')
     assert [row.strip() for row in t.screen.display if 'Note ' in row]==latest, 'SGR wheel-down did not return to latest history'
     t.send(b'\x1b[5~')
     paged=[row.strip() for row in t.screen.display if 'Note ' in row]

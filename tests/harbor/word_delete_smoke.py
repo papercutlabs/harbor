@@ -17,13 +17,13 @@ try:
         assert 'Message actions' not in t.text
     # Delete before cursor without touching the suffix.
     t.send('keep delete tail')
-    for _ in range(5): t.send(b'\x1bOD', wait=.02)
+    for _ in range(5): t.send(b'\x1bOD')
     t.send(b'\x1b\x7f')
     assert any('› keep  tail' in row for row in t.screen.display)
     t.send(b'\x15'); t.send(b'\x05'); t.send(b'\x15')
     t.send('caption unwanted')
     fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
-    t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+    t.send('\x1b[200~' + fixture + '\x1b[201~')
     t.send(b'\x1b[127;3u')
     assert 'unwanted' not in t.text
     t.click_text('Send 1 attachment')

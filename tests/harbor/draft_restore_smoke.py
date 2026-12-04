@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-draft-restore-', dir='/tmp') as 
     try:
         t.picker('Studio')
         t.send('caption kept')
-        t.send('\x1b[200~' + shlex.quote(str(shot)) + '\x1b[201~', wait=.4)
+        t.send('\x1b[200~' + shlex.quote(str(shot)) + '\x1b[201~')
         t.expect('[Image #1]')
     finally:
         t.close()

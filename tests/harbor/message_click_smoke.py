@@ -40,7 +40,7 @@ def point(t, text):
 
 def mouse(t, p, action):
     x, y = p
-    t.send(f'\x1b[<{32 if action == "drag" else 0};{x+1};{y+1}{"m" if action == "up" else "M"}', wait=.12)
+    t.send(f'\x1b[<{32 if action == "drag" else 0};{x+1};{y+1}{"m" if action == "up" else "M"}')
 
 def click(t, p):
     mouse(t, p, 'down'); mouse(t, p, 'up'); t.pump(.2)

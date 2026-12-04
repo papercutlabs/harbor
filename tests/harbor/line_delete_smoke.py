@@ -38,7 +38,7 @@ try:
         # Middle of a line: text after the cursor and other lines stay; cursor at line start.
         draft(t, 'qkeep', 'qab cd tail')
         for _ in range(4):
-            t.send(b'\x1bOD', wait=.02)
+            t.send(b'\x1bOD')
         t.send(key)
         t.send('Z')
         assert row(t, 'Ztail') and 'qab cd' not in t.text, (key, t.text)
@@ -73,7 +73,7 @@ try:
     # Attachment preview caption: only the current caption line goes, preview stays.
     draft(t, 'qcaption head', 'qcaption tail ')
     fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
-    t.send('\x1b[200~' + fixture + '\x1b[201~', wait=.4)
+    t.send('\x1b[200~' + fixture + '\x1b[201~')
     t.expect('Preview attachments')
     t.send(b'\x1b[127;9u')
     assert 'qcaption tail' not in t.text and 'qcaption head' in t.text, t.text

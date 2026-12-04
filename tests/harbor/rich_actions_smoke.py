@@ -66,8 +66,8 @@ def locate(t, text):
 
 def click_body(t, text, button=0):
     x, y = locate(t, text)
-    t.send(f'\x1b[<{button};{x+2};{y+1}M', wait=.06)
-    t.send(f'\x1b[<{button};{x+2};{y+1}m', wait=.1)
+    t.send(f'\x1b[<{button};{x+2};{y+1}M')
+    t.send(f'\x1b[<{button};{x+2};{y+1}m')
 
 def actions(t, message):
     visible(t, message, body=True)
@@ -89,9 +89,9 @@ def cell(t, text):
 
 def drag(t, a, b):
     (x, y), (xx, yy) = a, b
-    t.send(f'\x1b[<0;{x+1};{y+1}M', wait=.05)
-    t.send(f'\x1b[<32;{xx+1};{yy+1}M', wait=.1)
-    t.send(f'\x1b[<0;{xx+1};{yy+1}m', wait=.4)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
+    t.send(f'\x1b[<32;{xx+1};{yy+1}M')
+    t.send(f'\x1b[<0;{xx+1};{yy+1}m')
     t.expect('Copied selection')
 
 def commands(t, entry):

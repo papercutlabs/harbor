@@ -26,8 +26,8 @@ def option(t,title,label):
 def click(t,title,label):
     wait(t,lambda:option(t,title,label) is not None,f'{title} option {label}')
     x,y=option(t,title,label)
-    t.send(f'\x1b[<0;{x+2};{y+1}M',wait=.06)
-    t.send(f'\x1b[<0;{x+2};{y+1}m',wait=.1)
+    t.send(f'\x1b[<0;{x+2};{y+1}M')
+    t.send(f'\x1b[<0;{x+2};{y+1}m')
 
 def closed(t):
     wait(t,lambda:frame(t) is None,'Popup closed')
