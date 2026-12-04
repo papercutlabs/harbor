@@ -53,7 +53,7 @@ for cols in (42, 110):
     (config / 'app.conf').write_text('downloads_dir=' + str(downloads) + '\n')
     # An existing destination must survive; a second click gets a fresh name.
     (downloads / 'new-shelf.md').write_text('existing user file')
-    t = Terminal(cols=cols, rows=50, config_dir=config, extra_env={
+    t = Terminal(cols=cols, rows=60, config_dir=config, extra_env={
         'HARBOR_DEMO_RICH': '1', 'HARBOR_DEMO_CLICKS': '1',
         'HARBOR_TEST_OPENER': str(opener), 'HARBOR_TEST_CLIPBOARD_FILE': str(clipboard),
         'HARBOR_DEMO_REQUEST_LOG': str(requests), 'XDG_STATE_HOME': str(work / f'state-{cols}')})

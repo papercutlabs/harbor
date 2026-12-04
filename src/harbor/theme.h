@@ -352,7 +352,9 @@ ChooseSurfaces(const Reported& r, int colors = 256, const Steps& steps = {})
   if (steps.cards > 0)
   {
     const bool accentIsLifted = s.accent == s.lifted;
-    s.box = Further(r, candidates, s.box, steps.cards, colors);
+    // A step that lands the dialogs' fill on the selected row's fill would hide the selection: keep the box.
+    const short stepped = Further(r, candidates, s.box, steps.cards, colors);
+    if (stepped != s.accent || s.box == s.accent) s.box = stepped;
     s.raised = Further(r, candidates, s.raised, steps.cards, colors);
     s.lifted = Further(r, candidates, s.lifted, steps.cards, colors);
     if (accentIsLifted) s.accent = s.lifted;
