@@ -64,7 +64,7 @@ def body(t,text):
 
 def quote(t,text,style='Plain'):
     main=25 if t.cols>=100 else 0
-    if not any(line[main:].strip()==text for line in t.screen.display):t.send(b'\x07')
+    if not any(line[main:].strip()==text for line in t.screen.display):t.send(b'\x07',paints=0)
     for _ in range(20):
         if any(line[main:].strip()==text for line in t.screen.display):break
         t.send(b'\x1b[<64;20;20M')
@@ -87,9 +87,11 @@ def quote(t,text,style='Plain'):
         x=t.cols-6
     return x,y-2
 
-def mouse(t,p,action):
+def mouse(t,p,action,paints=0):
+    # Press and drag draw nothing, and a release is followed by a wait on what it caused, so by default
+    # none of them waits out send's blind pause. A caller that asserts that nothing happened passes .15.
     x,y=p
-    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}')
+    t.send(f'\x1b[<{32 if action=="drag" else 0};{x+1};{y+1}{"m" if action=="up" else "M"}',paints=paints)
 
 def visits(t,state):
     path=state/'harbor/operational.jsonl'
@@ -111,7 +113,7 @@ def jump(t,source,target,draft,state,style='Plain'):
     previous_target_bg=next((t.screen.buffer[y][main+next(x for x,c in enumerate(line[main:]) if not c.isspace())].bg
                              for y,line in enumerate(t.screen.display) if line[main:].strip()==target),None)
     count=visits(t,state)
-    mouse(t,p,'down');assert visits(t,state)==count,'Jump must wait for release'
+    mouse(t,p,'down',.15);assert visits(t,state)==count,'Jump must wait for release'
     mouse(t,p,'up');t.expect('Showing the message')
     if previous_target_bg is not None:
         # The target can already be visible; wait for its actual selected render,
@@ -150,15 +152,15 @@ for cols in (52,110):
                 settings(t,'Quoted replies',quote_style)
                 print(f'CASE {cols} {message_style} {quote_style}',flush=True)
                 # Inspect older history, then return to this exact row and caret.
-                t.send(b'\x07')
+                t.send(b'\x07',paints=0)
                 t.send(b'\x1b[<64;20;20M')
                 p=quote(t,'First received reply.',quote_style)
                 count=visits(t,state)
-                mouse(t,p,'down');mouse(t,(p[0]+1,p[1]),'drag');mouse(t,(p[0]+1,p[1]),'up')
+                mouse(t,p,'down');mouse(t,(p[0]+1,p[1]),'drag');mouse(t,(p[0]+1,p[1]),'up',.15)
                 assert visits(t,state)==count,'A quote drag must not jump'
                 # Clicking the reply body itself keeps its ordinary text behavior.
                 p=body(t,'First received reply.')
-                mouse(t,p,'down');mouse(t,p,'up')
+                mouse(t,p,'down');mouse(t,p,'up',.15)
                 assert visits(t,state)==count
                 jump(t,'First received reply.','Older parent outside the loaded page.',draft,state,quote_style)
                 jump(t,'Outgoing clickable reply.','Cross-chat received reply.',draft,state,quote_style)
