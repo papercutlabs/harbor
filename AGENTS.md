@@ -1,6 +1,6 @@
 # Harbor: what it is for and how to change it
 
-Facts below were read from this repository at main `eb6accc2` (Harbor 0.1.43). Anything marked "not verified" was not confirmed. Commands marked "not run" were not run. The README holds the detail of each feature; this file does not repeat it.
+Facts below were read from this repository at main `eb6accc2` (Harbor 0.1.43), the commit before this file was added. Anything marked "not verified" was not confirmed. Commands marked "not run" were not run. The README holds the detail of each feature; this file does not repeat it.
 
 ## 1. What Harbor is for
 
@@ -35,7 +35,7 @@ Measured on the Studio (Apple silicon, 28 cores, load average 28 to 45 from othe
    2. `native_smoke`, `formatting`, `right_click`, `desk`, `chat_chrome`: an assertion about screen contents or colour failed; cause not investigated. They may depend on the terminal or host.
    3. `operational_trace`: the smoke script's child returned non-zero in 0.2 s; not investigated.
    4. `duet_slot_state`: the inventory names no script for it, so `run_checks.py` raised an IndexError.
-   Report these as follow-ups; do not fold unrelated fixes into your change.
+   Their fix is Linear issue PCL-2124. Until it lands, a failure in one of these lanes is not by itself a fault of your change; do not fold their fixes into an unrelated change.
 8. Not run: `utils/build-harbor` itself, `utils/dist/build-harbor-macos.sh` (the release bundle build), `make.sh`, the Linux build, and the `HARBOR_COMMAND_MENU_AUDIO` check.
 9. Run Harbor only with `harbor --demo` (offline, own config directory). All smoke scripts do this and send no Telegram message.
 10. What CI runs on a pull request (`.github/workflows/`):
