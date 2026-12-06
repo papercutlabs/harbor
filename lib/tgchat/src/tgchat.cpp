@@ -13,6 +13,7 @@
 #include "viewchats.h"
 
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <functional>
 #include <iostream>
@@ -3571,6 +3572,29 @@ static std::vector<std::string> GetVcardValues(const std::string& p_Vcard, const
   return values;
 }
 
+// A message kind Harbor has no words for reads as TDLib's own name for it, in plain words: "messageForumTopicEdited"
+// reads "Forum topic edited". TDLib's to_string starts with the type's name.
+static std::string UnwordedMessageText(const td::td_api::MessageContent& p_TdMessageContent)
+{
+  const std::string dump = td::td_api::to_string(p_TdMessageContent);
+  std::string name = dump.substr(0, dump.find_first_of(" {\n"));
+  if (name.rfind("message", 0) == 0) name = name.substr(7);
+  std::string text;
+  for (const char c : name)
+  {
+    if (std::isupper(static_cast<unsigned char>(c)))
+    {
+      if (!text.empty()) text += ' ';
+      text += text.empty() ? c : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    else
+    {
+      text += text.empty() ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+    }
+  }
+  return text.empty() ? "Message" : text;
+}
+
 // Format a contact card as "[Contact]" tag on its own line, followed by "Field: value" lines.
 static std::string GetContactText(const td::td_api::contact& p_Contact)
 {
@@ -3910,7 +3934,7 @@ void TgChat::Impl::TdMessageContentConvert(td::td_api::MessageContent& p_TdMessa
   }
   else
   {
-    p_Text = "[UnknownMessage " + std::to_string(p_TdMessageContent.get_id()) + "]";
+    p_Text = UnwordedMessageText(p_TdMessageContent);
   }
 }
 
