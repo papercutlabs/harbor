@@ -272,6 +272,7 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // windows mark no chat as personal and learn a pin only when the chat list loads.
   // 0.1.43 keeps the 0.1.42 contract. A message kind Harbor has no words for reads as TDLib's own name for it in plain
   // words, in the Telegram backend's text only.
+  // 0.1.44 keeps the 0.1.43 contract. Page Up and Page Down in a chat move by Duet's chosen share of the pane.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -312,7 +313,12 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
          (p_Client == "0.1.43" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
                                   p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
-                                  p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42"));
+                                  p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42")) ||
+         (p_Client == "0.1.44" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
+                                  p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42" ||
+                                  p_Backend == "0.1.43"));
 }
 
 // Window side ---------------------------------------------------------------------------------

@@ -41,6 +41,26 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef __APPLE__
+// The few CoreFoundation calls the chat page step needs, declared here: CoreFoundation's headers define a
+// type named Size, which collides with Harbor's own.
+extern "C"
+{
+  typedef const struct __CFAllocator* CFAllocatorRef;
+  typedef const struct __CFString* CFStringRef;
+  typedef const void* CFTypeRef;
+  typedef unsigned long CFTypeID;
+  typedef long CFIndex;
+  typedef unsigned int CFStringEncoding;
+  extern const CFAllocatorRef kCFAllocatorDefault;
+  CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char*, CFStringEncoding);
+  CFTypeRef CFPreferencesCopyAppValue(CFStringRef key, CFStringRef application);
+  CFTypeID CFGetTypeID(CFTypeRef);
+  CFTypeID CFNumberGetTypeID(void);
+  unsigned char CFNumberGetValue(CFTypeRef number, CFIndex type, void* value);
+  void CFRelease(CFTypeRef);
+}
+#endif
 
 extern char** environ;
 
@@ -69,6 +89,33 @@ Enabled(const char* setting)
 {
   const char* value = getenv(setting);
   return value && std::string_view(value) == "1";
+}
+// The number a chat page step divides the pane by (PCL-2080): Duet's Settings choice, 1 to 4. Duet's stored
+// value is read at each call, so a change applies to chats already open; without one, the value Duet passed
+// at launch; without either, 1, which is the step Harbor always had.
+int
+ChatPageShare()
+{
+#ifdef __APPLE__
+  const char* domain = getenv("DUET_SETTINGS_DOMAIN");
+  if (domain && *domain)
+  {
+    const unsigned int utf8 = 0x08000100, intType = 9; // kCFStringEncodingUTF8, kCFNumberIntType
+    CFStringRef app = CFStringCreateWithCString(kCFAllocatorDefault, domain, utf8);
+    CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, "terminal.chatPageShare", utf8);
+    CFTypeRef stored = app && key ? CFPreferencesCopyAppValue(key, app) : nullptr;
+    int share = 0;
+    if (stored && CFGetTypeID(stored) == CFNumberGetTypeID())
+      CFNumberGetValue(stored, intType, &share);
+    if (stored) CFRelease(stored);
+    if (key) CFRelease(key);
+    if (app) CFRelease(app);
+    if (share >= 1 && share <= 4) return share;
+  }
+#endif
+  const char* launch = getenv("DUET_CHAT_PAGE_SHARE");
+  const int share = launch ? atoi(launch) : 0;
+  return share >= 1 && share <= 4 ? share : 1;
 }
 bool
 UsesNativeDuetPicker()
@@ -6086,7 +6133,10 @@ Harbor::KeyPress(wint_t k)
   if (k == KEY_PPAGE || k == KEY_NPAGE)
   {
     c->follow = false;
-    c->scroll += k == KEY_PPAGE ? -std::max(1, m_Bottom - m_Top - 2) : std::max(1, m_Bottom - m_Top - 2);
+    const int visible = std::max(1, m_Bottom - m_Top);
+    const int share = ChatPageShare();
+    const int step = share == 1 ? std::max(1, visible - 2) : std::max(1, visible / share);
+    c->scroll += k == KEY_PPAGE ? -step : step;
     if (c->scroll < 5)
       Fetch(*c, true);
     c->scroll = std::max(0, c->scroll);
