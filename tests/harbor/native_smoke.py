@@ -360,11 +360,12 @@ if __name__=='__main__':
       opener.chmod(0o700)
       t=Terminal(extra_env={'HARBOR_TEST_OPENER':str(opener)})
       try:
-        t.picker('Marina');t.pump(.5);assert '▀' in t.text
+        t.picker('Marina');t.wait_for(lambda:'▀' in t.text,'The video thumbnail never drew its half-block cells')
         t.message_tool('▷ morning.mp4','Open / play attachment')
         result=opener.with_suffix('.json');deadline=time.monotonic()+3
         while not result.exists() and time.monotonic()<deadline:t.pump(.1)
-        assert json.loads(result.read_text())==[str(ROOT/'tests/harbor/fixtures/morning.mp4')]
+        # The opener gets the path and the viewer kind (7650beda): a video opens in the default viewer, not Preview.
+        assert json.loads(result.read_text())==[str(ROOT/'tests/harbor/fixtures/morning.mp4'),'default']
         check('Video thumbnail action launches an external opener with the exact media path')
       finally:t.close()
     t=Terminal(extra_env={'HARBOR_ICONS':'nerd'})

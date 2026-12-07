@@ -7,7 +7,10 @@ try:
     def assert_bottom():
         y = next(y for y,row in enumerate(t.screen.display) if 'reach.' in row)
         prompt = next(y for y,row in enumerate(t.screen.display) if '›' in row)
-        assert prompt - y == 5, (y, prompt, t.text)
+        # Rows between the message's last text row and the composer's prompt row: a blank row and the
+        # time row (ac23c7b2, PCL-1368), the card's padding row, the history margin, the typing row
+        # reserved even while idle (cadd3282, PCL-1467), the new-messages bar row, the composer's top row.
+        assert prompt - y == 8, (y, prompt, t.text)
     assert_bottom()
     t.picker('Studio'); t.picker('Kleya'); assert_bottom()
     t.resize(50, 38); assert_bottom()

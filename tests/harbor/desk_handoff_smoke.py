@@ -95,14 +95,14 @@ try:
     t.resize(48, 38); t.expect('a/b e q /x')
     assert kept(state(t)) == kept(before)  # a narrower width re-wraps only the scroll offset of a following view
     t.resize(56, 38); t.expect('a/b e q /x')
-    run(t, 'Broken'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
+    run(t, 'Broken'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t)
     assert 'DESK CHILD' in t.text and 'The command exited 3' in t.text, t.text  # the child's own output is still readable
     t.send('z'); t.expect('The command exited 3 · draft kept'); t.expect('a/b e q /x')
-    run(t, 'Nonblock'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
+    run(t, 'Nonblock'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t)
     t.send('z'); t.expect('The command exited 4 · draft kept'); t.expect('a/b e q /x')
     run(t, 'Stuck'); t.expect('WAITING'); t.send(b'\x03'); t.expect('The command was interrupted (signal 2)'); t.expect('a/b e q /x')
     assert 'press any key' not in t.text, t.text  # Ctrl+C returns at once
-    run(t, 'Missing'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t); t.send('z'); t.expect('a/b e q /x'); assert 'press any key to return to Harbor' not in ' '.join(t.text.split()), t.text
+    run(t, 'Missing'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t); t.send('z'); t.expect('a/b e q /x'); assert 'press any key to return to Harbor' not in ' '.join(t.text.split()), t.text
     assert state(t) == before and t.pid == pid
     # Mouse reporting and bracketed paste came back: typing after a click still lands in the draft.
     t.send('!'); t.expect('!')
@@ -182,7 +182,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
     b = None
     try:
         a.picker('Saved Messages'); a.expect('Note 35:'); header(a, rows)
-        assert 'Saved Messages' in a.screen.display[4] and a.screen.cursor.y >= 4, a.text
+        # The chat title sits one row below the four-row strip: a spacer row separates them (4b9ca0d4).
+        assert 'Saved Messages' in a.screen.display[5] and a.screen.cursor.y >= 5, a.text
         a.send(b'\x1b[5~'); a.send('draft / e q'); a.send(b'\x1b[D')
         before = state(a)
         note_rows = [row for row in a.screen.display[7:] if 'Note ' in row]
