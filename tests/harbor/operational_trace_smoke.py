@@ -49,9 +49,14 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     def events(name): return [r for r in rows() if r['event'] == name]
 
     # Early return precedes config directory and ordinary logging initialisation.
-    result = call(['--version', secret])
+    result = call(['--version'])
     assert result.returncode == 0
     assert events('process.entry') and events('process.exit')[-1]['status'] == '0'
+    # An argument after --version is refused (ee60e5c9 defers the version output until the whole command line is
+    # parsed; before it, --version returned at once and ignored what followed). The refusal records no argument.
+    result = call(['--version', secret])
+    assert result.returncode == 1 and secret not in result.stdout.split('Usage:')[0]
+    assert events('process.exit')[-1]['status'] == '1' and secret not in trace.read_text()
     assert all(r['startup_id'] == startup for r in rows())
     assert not (unrelated/'harbor').exists()
     assert trace.stat().st_mode & 0o777 == 0o600
@@ -62,10 +67,12 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     try:
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = call(['--demo', '-d', str(config)])
-        assert result.returncode == 1, result
+        assert result.returncode == 73, result  # a profile in use has its own status since 493d9e2e; 1 stays for other failures
         busy = events('directory.lock.failed')[-1]
         assert int(busy['errno']) in (errno.EWOULDBLOCK, errno.EAGAIN) and busy['operation'] == 'flock', busy
-        assert busy['diagnostic'] in result.stderr, (busy, result.stderr)
+        # A window whose backend finds the profile locked tells the user in plain words (493d9e2e); the OS reason
+        # is in the trace record above.
+        assert "profile is already open outside its shared session" in result.stderr, (busy, result.stderr)
     finally:
         os.close(locked)
     blocked = root/'file'; blocked.write_text('keep')
