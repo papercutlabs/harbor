@@ -655,11 +655,9 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
         m_IncludeForumTopics = m_IncludeForumTopics || getChatsRequest->includeForumTopics;
         int32_t limit = std::numeric_limits<int32_t>::max(); // no limit
 
-        SendQuery(td::td_api::make_object<td::td_api::getChats>(nullptr, limit),
-                  [this, getChatsRequest](Object object)
+        // Requests the details of each chat a getChats answer lists, keeping only the requested ids when the request names any.
+        auto requestDetails = [this, getChatsRequest](Object& object)
         {
-          Status::Clear(m_ProfileId, Status::FlagFetching);
-
           if (object->get_id() == td::td_api::error::ID) return;
 
           auto chats = td::move_tl_object_as<td::td_api::chats>(object);
@@ -667,7 +665,6 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
 
           const bool noFilter = getChatsRequest->chatIds.empty();
           std::vector<std::string> chatIds;
-          std::vector<ChatInfo> chatInfos;
           for (auto chatId : chats->chat_ids_)
           {
             std::string chatIdStr = StrUtil::NumToHex(chatId);
@@ -682,6 +679,23 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           deferGetChatDetailsRequest->chatIds = chatIds;
           deferGetChatDetailsRequest->requestId = getChatsRequest->requestId;
           SendRequest(deferGetChatDetailsRequest);
+        };
+
+        SendQuery(td::td_api::make_object<td::td_api::getChats>(nullptr, limit),
+                  [this, limit, requestDetails](Object object)
+        {
+          Status::Clear(m_ProfileId, Status::FlagFetching);
+          requestDetails(object);
+
+          // The archive list follows the main list, so the main list's chats are handed on first. Each archived chat
+          // arrives marked archived (ChatInfo.isArchived), for Duet's typed search; Harbor's own list leaves it out.
+          Status::Set(m_ProfileId, Status::FlagFetching);
+          SendQuery(td::td_api::make_object<td::td_api::getChats>(td::td_api::make_object<td::td_api::chatListArchive>(), limit),
+                    [this, requestDetails](Object archived)
+          {
+            Status::Clear(m_ProfileId, Status::FlagFetching);
+            requestDetails(archived);
+          });
         });
       }
       break;

@@ -1301,8 +1301,10 @@ Harbor::PublishConversationCatalogue()
 
   constexpr size_t sizeLimit = 8 * 1024 * 1024;
   std::string catalogue = "pcl.harbor.conversations.v1\n";
-  // v2 adds whether a chat is one-to-one with a person and whether it is pinned, for Duet's Hide Personal Chats
-  std::string snapshot = "pcl.harbor.picker.v2\n";
+  // v2 added whether a chat is one-to-one with a person and whether it is pinned, for Duet's Hide Personal Chats.
+  // v3 adds an 11th field after pinned: whether the chat, or a topic's forum, is in Telegram's archive. Duet shows
+  // archived rows only for a typed search. The v1 catalogue carries no mark, so it leaves archived chats out.
+  std::string snapshot = "pcl.harbor.picker.v3\n";
   for (const auto& entry : m_Chats)
   {
     const auto& c = entry.second;
@@ -1315,23 +1317,34 @@ Harbor::PublishConversationCatalogue()
     if (room == base || room.size() > 2048) room.clear();
     const auto row = StrUtil::StrToHex(HarborRoute::DuetProfile(c.profile)) + '\t' + std::to_string(chat) + '\t' + std::to_string(topic) + '\t' +
       std::to_string(c.actualLast) + '\t' + StrUtil::StrToHex(c.name) + '\t' + StrUtil::StrToHex(room);
-    catalogue += row + '\n';
+    const bool archived = Archived(c);
+    if (!archived) catalogue += row + '\n';
     if (catalogue.size() > sizeLimit) return;
     if (wantsPreview && snapshot.size() <= sizeLimit)
       snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
-        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\n';
+        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (archived ? "1" : "0") + '\n';
   }
   PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
   if (wantsPreview && snapshot.size() <= sizeLimit)
     PublishDuetCatalogue(picker, std::move(snapshot), m_LastDuetPickerSnapshot);
 }
 
+bool
+Harbor::Archived(const Conversation& c) const
+{
+  const auto split = c.id.find('#');
+  if (split == std::string::npos) return c.archived;
+  const auto forum = m_Chats.find(Key(c.profile, c.id.substr(0, split)));
+  return forum != m_Chats.end() && forum->second.archived;
+}
 void
 Harbor::SortChats()
 {
+  // Archived chats stay in m_Chats, so a route opens them, but take no place in Harbor's own list or picker.
   m_ChatOrder.clear();
   for (auto& p : m_Chats)
-    m_ChatOrder.push_back(p.first);
+    if (!Archived(p.second))
+      m_ChatOrder.push_back(p.first);
   std::sort(m_ChatOrder.begin(),
             m_ChatOrder.end(),
             [&](const std::string& a, const std::string& b)
@@ -1483,9 +1496,18 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
     case NewChatsNotifyType:
     {
       auto n = std::static_pointer_cast<NewChatsNotify>(e);
+      // A batch of archived chats only, none of them newly archived, leaves Harbor's own order as it was.
+      bool reorder = n->chatInfos.empty();
       for (const auto& info : n->chatInfos)
       {
+        const bool known = m_Chats.count(Key(p, info.id));
         auto& c = Ensure(p, info.id);
+        if (info.id.find('#') == std::string::npos && c.archived != info.isArchived)
+        {
+          c.archived = info.isArchived;
+          reorder = reorder || known; // a known chat moved into or out of the archive
+        }
+        reorder = reorder || !Archived(c);
         c.last = std::max(c.last, info.lastMessageTime);
         int64_t actual =
           info.actualLastMessageTime >= 0
@@ -1506,7 +1528,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
             info.lastMessageTime > c.messages[c.order.back()].timeSent)
           Fetch(c);
       }
-      SortChats();
+      if (reorder) SortChats();
       if (n->success) m_PickerLoaded = true;
       if (n->success && getenv("DUET_HARBOR_CATALOGUE"))
       {
@@ -1832,6 +1854,18 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       if (chat != m_Chats.end() && chat->second.pinned != n->isPinned)
       {
         chat->second.pinned = n->isPinned;
+        if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
+      break;
+    }
+    case UpdateArchivedNotifyType:
+    {
+      auto n = std::static_pointer_cast<UpdateArchivedNotify>(e);
+      auto chat = m_Chats.find(Key(p, n->chatId));
+      if (chat != m_Chats.end() && chat->second.archived != n->isArchived)
+      {
+        chat->second.archived = n->isArchived;
+        SortChats();
         if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
       }
       break;

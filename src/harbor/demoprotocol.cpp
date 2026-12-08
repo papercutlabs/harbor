@@ -115,12 +115,19 @@ DuetPersonalChats()
     { { 7100000000LL, 0, "Saved Messages", "", 45, { { "self", "Passport renewal form, page 2." } } }, false, false },
   };
 }
-// The fork's Duet chats with the personal fixtures after them.
+// A chat in Telegram's archive: Duet's picker file marks it archived; Harbor's own list and the v1 catalogue leave it out.
+DuetChat
+DuetArchivedChat()
+{
+  return { -100123450003LL, 0, "Offsite Planning", "", 4, { { "amelia", "The venue is booked; this group can rest until spring." } } };
+}
+// The fork's Duet chats with the personal fixtures and the archived chat after them.
 std::vector<DuetChat>
 DuetListedChats()
 {
   auto chats = DuetChats();
   for (auto& personal : DuetPersonalChats()) chats.push_back(personal.chat);
+  chats.push_back(DuetArchivedChat());
   return chats;
 }
 // UTF-16 length, the unit native ranges use
@@ -710,6 +717,7 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
             c.isPinned = true;
             c.lastMessageTime = 7000000000000000000LL;
           }
+        c.isArchived = c.id == DuetArchivedChat().Id();
         const auto topic = TelegramForum::TopicNumber(c.id);
         c.isUnread = c.id == "marina" || (getenv("DUET_HARBOR_CATALOGUE") && (topic == 550 || topic == 712));
         n->chatInfos.push_back(c);

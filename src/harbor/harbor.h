@@ -99,6 +99,8 @@ private:
     bool previewNative = false; // preview came from native text: show it literally, never parse it
     // one-to-one with a person, and pinned in the main list: what Duet's Hide Personal Chats reads from the picker file
     bool person = false, pinned = false;
+    // in Telegram's archive, as the backend last reported it; set on a chat, never on a forum topic (Archived() reads the forum's)
+    bool archived = false;
     // per-message presentation the user chose: revealed spoilers, expanded quotes
     std::set<std::string> revealed, expanded;
     // messages fetched out of sequence (reply originals, search hits) older than loaded history;
@@ -258,6 +260,7 @@ private:
   void ProcessEvents();
   void Event(std::shared_ptr<ServiceMessage>);
   void SortChats();
+  bool Archived(const Conversation&) const;
   void PublishConversationCatalogue();
   std::set<std::string> m_CatalogueReadyProfiles;
   std::string m_LastConversationCatalogue;
