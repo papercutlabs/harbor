@@ -1,0 +1,85 @@
+  CONVERSATIONS         │  Doug formatting                                                   Ctrl+/ Commands  
+                        │  demo                                                                               
+   Doug formatting      │                                                                                     
+                        │    Doug                                                                             
+   Studio               │    Older filler 59                                                                  
+                        │                                                                          08:01      
+   Saved Messages       │                                                                                     
+                        │                                                                                     
+ • Marina               │                                                                                     
+                        │    Doug                                                                             
+   Kleya                │    Doug: Older parent outside the loaded page.                                      
+                        │                                                                                     
+                        │    First received reply.                                                            
+                        │                                                                          08:10      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Doug: Older parent outside the loaded page.                                      
+                        │                                                                                     
+                        │    Second reply shares the parent.                                                  
+                        │                                                                          08:11      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Wrong same-chat collision.                                                       
+                        │                                                                          08:12      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Leo: Correct cross-chat original.                                                
+                        │                                                                                     
+                        │    Cross-chat received reply.                                                       
+                        │                                                                          08:13      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Original message unavailable                                                     
+                        │                                                                                     
+                        │    Legacy reply with lost chat metadata.                                            
+                        │                                                                          08:14      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Original author: ▒▒▒▒▒▒▒▒▒▒▒▒ and public quote                                   
+                        │                                                                                     
+                        │    Unknown target with supplied quote.                                              
+                        │                                                                          08:15      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Original message unavailable                                                     
+                        │                                                                                     
+                        │    Reply to inaccessible original.                                                  
+                        │                                                                          08:16      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    Doug                                                                             
+                        │    Original message unavailable                                                     
+                        │                                                                                     
+                        │    Reply to deleted original.                                                       
+                        │                                                                          08:17      
+                        │                                                                                     
+                        │                                                                                     
+                        │  Sun · 29 Nov                                                                       
+                        │                                                                                     
+                        │                                                                                     
+                        │      You                                                                            
+                        │      Doug: Cross-chat received reply.                                               
+                        │                                                                                     
+                        │      Outgoing clickable reply.                                                      
+                        │                                                                                     
+                        │                                                                                     
+                        │                                                                                     
+                        │    › Source draft retained                                                          
+                        │                                                                                     
+                        │                                                                                     
+                        │  ↓ Latest · Ctrl+G                                                                  
+                        │  The original message is unavailable                                                
