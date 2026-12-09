@@ -1,5 +1,5 @@
 """Draft editing does not change following or the reading position."""
-from native_smoke import Terminal
+from native_smoke import Terminal, incoming_on_release
 
 t=Terminal(cols=56,rows=38)
 try:
@@ -37,12 +37,13 @@ try:
     t.send(b'\x07');t.expect('Note 35:');t.expect('draft while reading history')
 finally:t.close()
 
-t=Terminal(extra_env={'HARBOR_DEMO_INCOMING_DELAY_MS':'3500'})
+env,release=incoming_on_release()
+t=Terminal(extra_env=env)
 try:
     t.picker('Marina');t.send(b'\x1b[5~');t.send('draft while a reply arrives')
-    t.pump(3)
-    assert 'A live incoming reply.' not in t.text
+    release()
     t.expect('↓ 1 new message');t.expect('draft while a reply arrives')
+    assert 'A live incoming reply.' not in t.text
     t.send(b'\x07');t.expect('A live incoming reply.');t.expect('draft while a reply arrives')
 finally:t.close()
 print('PASS SGR wheel-up/down move history; typing/newline/paste preserve history; incoming reply keeps unread action; Latest is explicit')

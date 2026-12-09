@@ -6,14 +6,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from native_smoke import Terminal, ROOT
-
-def incoming_after_release(count):
-    """Environment for a window whose live incoming messages start when the returned path exists, not after a
-    fixed time: a host loaded enough to take longer than any fixed delay to reach the scrolled-up state would
-    otherwise get them first."""
-    trigger = Path(tempfile.mkdtemp(prefix='harbor-incoming-')) / 'go'
-    return {'HARBOR_DEMO_INCOMING_AFTER_FILE': str(trigger), 'HARBOR_DEMO_INCOMING_COUNT': str(count)}, trigger
+from native_smoke import Terminal, ROOT, incoming_on_release
 
 def prompt_row(t):
     return next(y for y, row in enumerate(t.screen.display) if '›' in row)
@@ -108,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-chrome-') as directory:
 
 # Indicator A: count transitions, duplicates, position, Ctrl+G/click, narrow and wide.
 for cols, rows, use_click in [(56, 38, False), (110, 40, True), (26, 30, False)]:
-    env, release = incoming_after_release(3)
+    env, release = incoming_on_release(3)
     t = Terminal(cols=cols, rows=rows, extra_env=env)
     try:
         if cols < 30:
@@ -125,7 +118,7 @@ for cols, rows, use_click in [(56, 38, False), (110, 40, True), (26, 30, False)]
         main_x = 25 if cols >= 100 else 0
         history = [line[main_x:] for line in t.screen.display[:before_prompt - 2]]
         assert 'new message' not in t.text
-        release.touch()
+        release()
         wait_for(t, '↓ 1 new')
         bar = row_of(t, '↓ 1 new')
         assert bar == prompt_row(t) - 2 == before_prompt - 2, (bar, before_prompt)  # directly above the composer surface
@@ -158,13 +151,13 @@ for cols, rows, use_click in [(56, 38, False), (110, 40, True), (26, 30, False)]
 
 # Pending attachment confirmation remains usable while Latest changes the history behind it.
 for use_click in (False, True):
-    env, release = incoming_after_release(3)
+    env, release = incoming_on_release(3)
     t = Terminal(cols=56, rows=38, extra_env=env)
     try:
         t.picker('Marina'); t.send('kept attachment caption'); t.send(b'\x1b[5~')
         fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
         t.send('\x1b[200~' + fixture + '\x1b[201~')
-        t.expect('Preview attachments'); release.touch()
+        t.expect('Preview attachments'); release()
         wait_for(t, '↓ 3 new', timeout=8)
         capture(t, f'unseen-attachment-{"click" if use_click else "key"}-56')
         if use_click: t.click_text('↓ 3 new')
@@ -181,7 +174,7 @@ for use_click in (False, True):
 # The bar occupies its own row above either reply or edit context. Jumping keeps the
 # exact draft cursor and context; line deletion still stops at the hard newline.
 for context, use_click in [('reply', False), ('edit', True)]:
-    env, release = incoming_after_release(3)
+    env, release = incoming_on_release(3)
     t = Terminal(cols=56, rows=38, extra_env=env)
     try:
         t.picker('Marina'); t.send('normal draft before context')
@@ -200,7 +193,7 @@ for context, use_click in [('reply', False), ('edit', True)]:
         t.expect('▀')
         before = prompt_row(t)
         history = t.screen.display[:before - 3]
-        release.touch()
+        release()
         wait_for(t, '↓ 3 new', timeout=8)
         bar = row_of(t, '↓ 3 new')
         assert bar == before - 3 and row_of(t, label) == bar + 1, t.text

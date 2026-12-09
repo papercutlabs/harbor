@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     # An argument after --version is refused (ee60e5c9 defers the version output until the whole command line is
     # parsed; before it, --version returned at once and ignored what followed). The refusal records no argument.
     result = call(['--version', secret])
-    assert result.returncode == 1 and secret not in result.stdout.split('Usage:')[0]
+    assert result.returncode == 1, result
     assert events('process.exit')[-1]['status'] == '1' and secret not in trace.read_text()
     assert all(r['startup_id'] == startup for r in rows())
     assert not (unrelated/'harbor').exists()

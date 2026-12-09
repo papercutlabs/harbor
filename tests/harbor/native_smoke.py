@@ -21,6 +21,16 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 
+_incoming_folders = []
+def incoming_on_release(count=1):
+    """Environment for a demo window whose live incoming messages start only when the returned function is
+    called. A fixed HARBOR_DEMO_INCOMING_DELAY_MS lost the race with a check's own set-up on a loaded host, so the
+    messages arrived before the check was ready for them (PCL-2124)."""
+    folder = tempfile.TemporaryDirectory(prefix='harbor-incoming-')
+    _incoming_folders.append(folder)  # removed when the script exits
+    trigger = Path(folder.name) / 'go'
+    return {'HARBOR_DEMO_INCOMING_AFTER_FILE': str(trigger), 'HARBOR_DEMO_INCOMING_COUNT': str(count)}, trigger.touch
+
 class HarborScreen(pyte.Screen):
     # ncurses uses CSI S/T to move bottom-aligned history efficiently. pyte
     # omits these standard operations; emulate them inside the scroll margins.
@@ -280,7 +290,13 @@ if __name__=='__main__':
         print('PASS',name,flush=True)
     with tempfile.TemporaryDirectory(prefix='harbor-state-test-') as temp:
       config=Path(temp)/'config'
-      t=Terminal(config_dir=config)
+      # A real afplay plays the voice message, and its clock runs on while Harbor pauses it, so the 3.7 s fixture
+      # ended before a loaded host reached the resume check. This window gets a 60 s silent one (PCL-2124).
+      fixtures=Path(temp)/'fixtures';fixtures.mkdir()
+      for fixture in (ROOT/'tests/harbor/fixtures').iterdir():
+        if fixture.name!='voice.wav':(fixtures/fixture.name).symlink_to(fixture)
+      subprocess.run(['ffmpeg','-v','error','-nostdin','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','60',str(fixtures/'voice.wav')],check=True)
+      t=Terminal(config_dir=config,extra_env={'HARBOR_DEMO_FIXTURES':str(fixtures)})
       try:
         t.expect('Ctrl+/ Commands');t.picker('Marina');assert 'HARBOR / TELEGRAM' not in t.text and 'connected' not in t.text;check('Native startup and chat search')
         t.send('Hello from Harbor');t.send(b'\r');t.delivered('Hello from Harbor');check('Enter sends through Protocol')
@@ -347,11 +363,12 @@ if __name__=='__main__':
       t.picker('Marina');t.send(b'\x1b');t.send(b'\x1b');t.send(b'\x07');t.pump(1.7)
       t.expect('A live incoming reply.');check('Incoming reply follows after explicitly choosing Latest')
     finally:t.close()
-    t=Terminal(extra_env={'HARBOR_DEMO_INCOMING_DELAY_MS':'2200'})
+    env,release=incoming_on_release()
+    t=Terminal(extra_env=env)
     try:
-      t.picker('Marina');t.send(b'\x1b[5~');t.pump(1.7)
-      assert 'A live incoming reply.' not in t.text
-      t.expect('↓ 1 new message');t.send(b'\x07');t.expect('A live incoming reply.');assert 'new message' not in t.text
+      t.picker('Marina');t.send(b'\x1b[5~');release()
+      t.expect('↓ 1 new message');assert 'A live incoming reply.' not in t.text
+      t.send(b'\x07');t.expect('A live incoming reply.');assert 'new message' not in t.text
       check('Older reading position stays put with a visible new-message action')
     finally:t.close()
     with tempfile.TemporaryDirectory(prefix='harbor-opener-test-') as directory:
