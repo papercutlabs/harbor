@@ -12,6 +12,7 @@
 #include "photoutil.h"
 #include "viewchats.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -285,6 +286,12 @@ private:
   std::map<int64_t, ChatType> m_ChatTypes;
   // users that are bots, from updateUser, which TDLib sends before any chat that names the user
   std::set<int64_t> m_BotUserIds;
+  // The account's Telegram folders in Telegram's order, number and name, from updateChatFolders, and the chats
+  // TDLib lists in each (Duet's Show Chats From). Read and written on TDLib's response thread only.
+  std::vector<std::pair<int32_t, std::string>> m_ChatFolders;
+  std::map<int32_t, std::set<int64_t>> m_ChatFolderChats;
+  std::shared_ptr<ChatFoldersNotify> ChatFoldersState(uint64_t p_RequestId) const;
+  void SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember);
   int64_t m_CurrentChat = 0;
   std::map<uint32_t, int64_t> m_ViewChats; // view -> its current chat
   std::map<int64_t, int> m_OpenChatRefs; // open TDLib chat -> number of views showing it
@@ -661,6 +668,9 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           Status::Clear(m_ProfileId, Status::FlagFetching);
 
           if (object->get_id() == td::td_api::error::ID) return;
+
+          // A window that asks for its chats also learns the folders, which TDLib announced before it attached.
+          CallMessageHandler(ChatFoldersState(getChatsRequest->requestId));
 
           auto chats = td::move_tl_object_as<td::td_api::chats>(object);
           if (chats->chat_ids_.size() == 0) return;
@@ -2508,6 +2518,55 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     newMessageIsPinnedNotify->isPinned = update_message_is_pinned.is_pinned_;
     CallMessageHandler(newMessageIsPinnedNotify);
   },
+  [this](td::td_api::updateChatFolders& update_chat_folders)
+  {
+    LOG_TRACE("update chat folders");
+
+    // A folder's chats are asked for once, when its number first appears; after that TDLib reports each chat that
+    // joins or leaves it as updateChatPosition on its list. A later update only renames or drops folders.
+    std::vector<std::pair<int32_t, std::string>> folders;
+    std::vector<int32_t> added;
+    for (const auto& info : update_chat_folders.chat_folders_)
+    {
+      if (!info) continue;
+      const std::string name = (info->name_ && info->name_->text_) ? info->name_->text_->text_ : std::string();
+      folders.push_back(std::make_pair(info->id_, name));
+      if (!m_ChatFolderChats.count(info->id_))
+      {
+        m_ChatFolderChats[info->id_];
+        added.push_back(info->id_);
+      }
+    }
+    for (auto it = m_ChatFolderChats.begin(); it != m_ChatFolderChats.end();)
+    {
+      const int32_t id = it->first;
+      const bool kept = std::any_of(folders.begin(), folders.end(), [id](const std::pair<int32_t, std::string>& f) { return f.first == id; });
+      it = kept ? std::next(it) : m_ChatFolderChats.erase(it);
+    }
+    m_ChatFolders = folders;
+    CallMessageHandler(ChatFoldersState(0));
+
+    for (const int32_t folderId : added)
+    {
+      int32_t limit = std::numeric_limits<int32_t>::max(); // no limit
+      SendQuery(td::td_api::make_object<td::td_api::getChats>(td::td_api::make_object<td::td_api::chatListFolder>(folderId), limit),
+                [this, folderId](Object object)
+      {
+        if (object->get_id() == td::td_api::error::ID)
+        {
+          LOG_WARNING("get chats of folder %d failed", folderId);
+          return;
+        }
+
+        auto chats = td::move_tl_object_as<td::td_api::chats>(object);
+        auto folder = m_ChatFolderChats.find(folderId);
+        if (!chats || folder == m_ChatFolderChats.end()) return; // dropped while it loaded
+
+        folder->second = std::set<int64_t>(chats->chat_ids_.begin(), chats->chat_ids_.end());
+        CallMessageHandler(ChatFoldersState(0));
+      });
+    }
+  },
   [this](td::td_api::updateChatPosition& update_chat_position)
   {
     LOG_TRACE("update chat position");
@@ -2554,6 +2613,12 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
           updateArchivedNotify->isArchived = isArchived;
           CallMessageHandler(updateArchivedNotify);
         }
+      }
+      else if (chatList && (chatList->get_id() == td::td_api::chatListFolder::ID))
+      {
+        // order 0: the chat left the folder
+        const int32_t folderId = static_cast<const td::td_api::chatListFolder&>(*chatList).chat_folder_id_;
+        SetChatFolderMember(update_chat_position.chat_id_, folderId, position->order_ != 0);
       }
       else if (chatList && (chatList->get_id() == td::td_api::chatListArchive::ID))
       {
@@ -3187,6 +3252,41 @@ void TgChat::Impl::AuthInputLoop()
       default:
         break;
     }
+  }
+}
+
+std::shared_ptr<ChatFoldersNotify> TgChat::Impl::ChatFoldersState(uint64_t p_RequestId) const
+{
+  auto chatFoldersNotify = std::make_shared<ChatFoldersNotify>(m_ProfileId);
+  chatFoldersNotify->requestId = p_RequestId;
+  for (const auto& folder : m_ChatFolders)
+  {
+    ChatFolder chatFolder;
+    chatFolder.id = folder.first;
+    chatFolder.name = folder.second;
+    auto chats = m_ChatFolderChats.find(folder.first);
+    if (chats != m_ChatFolderChats.end())
+    {
+      for (const int64_t chatId : chats->second)
+      {
+        chatFolder.chatIds.push_back(StrUtil::NumToHex(chatId));
+      }
+    }
+    chatFoldersNotify->folders.push_back(chatFolder);
+  }
+  return chatFoldersNotify;
+}
+
+void TgChat::Impl::SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember)
+{
+  auto folder = m_ChatFolderChats.find(p_FolderId);
+  if (folder == m_ChatFolderChats.end()) return;
+
+  const bool changed = p_IsMember ? folder->second.insert(p_ChatId).second : (folder->second.erase(p_ChatId) > 0);
+  if (changed)
+  {
+    LOG_TRACE("chat folder %d member %lld %d", p_FolderId, (long long)p_ChatId, p_IsMember);
+    CallMessageHandler(ChatFoldersState(0));
   }
 }
 

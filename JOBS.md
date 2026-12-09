@@ -30,3 +30,7 @@ Sources: PCL-1302, Teren’s automatic-download ruling in Telegram 11705 and Pre
 13. Paste photos directly into the current draft. Keep the caption and caret in the composer, show pending photos above it, and let the user preview or remove each one before they send. Keep the staged photos with their chat when the user switches conversations in the window, and with the draft text when the window closes and the chat is opened again.
 
 Source: PCL-1612, Teren’s inline photo request in Telegram 13127. PCL-550, Teren’s report in Telegram 13508 that a reopened draft had lost its screenshot.
+
+14. Tell Duet, in the picker file it reads, the account's Telegram folders by number and name and which folders each chat is in, kept current as chats join or leave a folder while Harbor runs, so Duet's ⌘K can list only the chats of the folder its user picks.
+
+Source: PCL-2239, Amelia's request in Donna DM 999 (relayed in Donna CNS b86abd72): "i want to structure it such that duet only shows my pcl chats and not my personal ones is that possible".
