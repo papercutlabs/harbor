@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -110,6 +111,7 @@ public:
   Impl()
   {
     m_ProfileId = TgChat::GetName();
+    m_RunStart = std::time(nullptr);
   }
 
   virtual ~Impl()
@@ -290,10 +292,23 @@ private:
   // TDLib lists in each (Duet's Show Chats From). Read and written on TDLib's response thread only.
   std::vector<std::pair<int32_t, std::string>> m_ChatFolders;
   std::map<int32_t, std::set<int64_t>> m_ChatFolderChats;
-  // Chats with a live new message this run, and chats whose updateChatLastMessage named no main-list position and
-  // followed no live message, so made no row (PCL-2239). Response thread only.
+  // Which chats may become rows in Duet (PCL-2239). A chat does when it is in Telegram's main list, or when it gets a
+  // message sent while this backend runs. Loading a folder's list makes TDLib load the archive too, and for an archived
+  // supergroup or channel whose stored state is behind it replays the missed messages, edits and deletions as updates
+  // (getChannelDifference, td MessagesManager.cpp 12908, 35013, 35022, 35119), dated before this run. Without this
+  // rule each would make a row. Response thread only.
+  int64_t m_RunStart = 0;
+  std::set<int64_t> m_MainListChats;
   std::set<int64_t> m_LiveMessageChats;
-  std::set<int64_t> m_HeldLastMessageChats;
+  bool MayMakeRow(int64_t chat) const
+  {
+    return !m_IncludeForumTopics || m_MainListChats.count(chat) || m_LiveMessageChats.count(chat);
+  }
+  void SetMainListMember(int64_t chat, bool isMember)
+  {
+    if (isMember) m_MainListChats.insert(chat);
+    else m_MainListChats.erase(chat);
+  }
   std::shared_ptr<ChatFoldersNotify> ChatFoldersState(uint64_t p_RequestId) const;
   void SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember);
   int64_t m_CurrentChat = 0;
@@ -2212,6 +2227,10 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("new chat update");
 
+    for (const auto& position : update_new_chat.chat_->positions_)
+      if (position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID))
+        SetMainListMember(update_new_chat.chat_->id_, position->order_ != 0);
+
     const int64_t contactId = update_new_chat.chat_->id_;
     ContactInfo contactInfo;
     contactInfo.id = StrUtil::NumToHex(contactId);
@@ -2274,9 +2293,14 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("new msg update");
 
-    if (update_new_message.message_) m_LiveMessageChats.insert(update_new_message.message_->chat_id_);
-
     auto message = td::move_tl_object_as<td::td_api::message>(update_new_message.message_);
+    if (!message) return;
+    // Only a supergroup's or channel's missed messages are replayed when a list loads; a message dated before this run
+    // there is not live. Any other chat's new message is live, as in 0.1.44.
+    const bool replayable = message->chat_id_ <= -1000000000000ll;
+    if (!replayable || (message->date_ >= m_RunStart)) m_LiveMessageChats.insert(message->chat_id_);
+    if (!MayMakeRow(message->chat_id_)) return;
+
     ChatMessage chatMessage;
     TdMessageConvert(*message, chatMessage);
 
@@ -2402,12 +2426,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
 
     LOG_TRACE("delete messages update");
 
-    if (m_HeldLastMessageChats.erase(delete_messages.chat_id_) && m_IncludeForumTopics)
-    {
-      auto request = std::make_shared<DeferGetChatDetailsRequest>();
-      request->chatIds = {StrUtil::NumToHex(delete_messages.chat_id_)};
-      SendRequest(request);
-    }
+    if (!MayMakeRow(delete_messages.chat_id_)) return;
 
     std::string chatId = StrUtil::NumToHex(delete_messages.chat_id_);
     std::vector<std::int64_t> msgIds = delete_messages.message_ids_;
@@ -2496,6 +2515,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("update message content");
 
+    if (!MayMakeRow(update_message_content.chat_id_)) return;
     int64_t chatId = update_message_content.chat_id_;
     int64_t msgId = update_message_content.message_id_;
 
@@ -2510,6 +2530,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("update message edited");
 
+    if (!MayMakeRow(update_message_edited.chat_id_)) return;
     int64_t chatId = update_message_edited.chat_id_;
     int64_t msgId = update_message_edited.message_id_;
 
@@ -2591,6 +2612,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       if (chatList && (chatList->get_id() == td::td_api::chatListMain::ID))
       {
         std::string chatId = StrUtil::NumToHex(update_chat_position.chat_id_);
+        SetMainListMember(update_chat_position.chat_id_, position->order_ != 0);
         if (position->order_ == 0)
         {
           // position 0 indicates removal
@@ -2699,7 +2721,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       newMessageReactionsNotify->reactions.replaceCount = true;
     }
 
-    CallMessageHandler(newMessageReactionsNotify);
+    if (MayMakeRow(update_message_interaction_info.chat_id_)) CallMessageHandler(newMessageReactionsNotify);
   },
   [this](td::td_api::updateChatUnreadReactionCount& update_chat_unread_reaction_count)
   {
@@ -2707,6 +2729,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
 
     // @todo: consider only fetching for current chat, and/or when switching chat.
     int64_t chatId = update_chat_unread_reaction_count.chat_id_;
+    if (!MayMakeRow(chatId)) return;
 
     std::shared_ptr<GetUnreadReactionsRequest> getUnreadReactionsRequest =
       std::make_shared<GetUnreadReactionsRequest>();
@@ -2752,21 +2775,16 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [this](td::td_api::updateChatLastMessage& update)
   {
     // Loading a folder's list that names chats outside the main list makes TDLib load the archive and send this
-    // update for each archived chat it learns of, with no new message (PCL-2239). Such a chat makes no row. A chat
-    // in the main list, or one with a live message this run (TDLib sends updateNewMessage first), is fetched as
-    // before; one whose update is held is fetched if a message in it is then deleted (TDLib sends
-    // updateDeleteMessages after this update).
+    // update for each archived chat it learns of (PCL-2239). Only a chat that may make a row is fetched; for a live
+    // message TDLib sends updateNewMessage first (td MessagesManager.cpp 11953, 11993).
     const bool inMainList = std::any_of(update.positions_.begin(), update.positions_.end(),
                                         [](const td::td_api::object_ptr<td::td_api::chatPosition>& position)
     {
       return position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID) &&
              (position->order_ != 0);
     });
-    if (m_IncludeForumTopics && !inMainList && !m_LiveMessageChats.count(update.chat_id_))
-    {
-      m_HeldLastMessageChats.insert(update.chat_id_);
-    }
-    else if (m_IncludeForumTopics) {
+    SetMainListMember(update.chat_id_, inMainList);
+    if (m_IncludeForumTopics && MayMakeRow(update.chat_id_)) {
       auto request = std::make_shared<DeferGetChatDetailsRequest>();
       request->chatIds = {StrUtil::NumToHex(update.chat_id_)};
       SendRequest(request);
@@ -2778,7 +2796,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
-    if (m_IncludeForumTopics && update.info_) FetchForumTopics(update.info_->chat_id_, GetContactName(update.info_->chat_id_));
+    if (m_IncludeForumTopics && update.info_ && MayMakeRow(update.info_->chat_id_)) FetchForumTopics(update.info_->chat_id_, GetContactName(update.info_->chat_id_));
   },
   [this](td::td_api::updateSupergroup& update)
   {
