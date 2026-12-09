@@ -292,6 +292,9 @@ private:
   // TDLib lists in each (Duet's Show Chats From). Read and written on TDLib's response thread only.
   std::vector<std::pair<int32_t, std::string>> m_ChatFolders;
   std::map<int32_t, std::set<int64_t>> m_ChatFolderChats;
+  // Folders whose first getChats has not replied: their membership changes update the set but send nothing, and the
+  // reply sends the state once.
+  std::set<int32_t> m_LoadingChatFolders;
   // Which chats may become rows in Duet (PCL-2239). A chat does when it is in Telegram's main list, or when it gets a
   // message sent while this backend runs. Loading a folder's list makes TDLib load the archive too, and for an archived
   // supergroup or channel whose stored state is behind it replays the missed messages, edits and deletions as updates
@@ -2294,7 +2297,6 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     LOG_TRACE("new msg update");
 
     auto message = td::move_tl_object_as<td::td_api::message>(update_new_message.message_);
-    if (!message) return;
     // Only a supergroup's or channel's missed messages are replayed when a list loads; a message dated before this run
     // there is not live. Any other chat's new message is live, as in 0.1.44.
     const bool replayable = message->chat_id_ <= -1000000000000ll;
@@ -2562,12 +2564,11 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     std::vector<int32_t> added;
     for (const auto& info : update_chat_folders.chat_folders_)
     {
-      if (!info) continue;
-      const std::string name = (info->name_ && info->name_->text_) ? info->name_->text_->text_ : std::string();
-      folders.push_back(std::make_pair(info->id_, name));
+      folders.push_back(std::make_pair(info->id_, info->name_->text_->text_));
       if (!m_ChatFolderChats.count(info->id_))
       {
         m_ChatFolderChats[info->id_];
+        m_LoadingChatFolders.insert(info->id_);
         added.push_back(info->id_);
       }
     }
@@ -2586,6 +2587,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       SendQuery(td::td_api::make_object<td::td_api::getChats>(td::td_api::make_object<td::td_api::chatListFolder>(folderId), limit),
                 [this, folderId](Object object)
       {
+        m_LoadingChatFolders.erase(folderId);
         if (object->get_id() == td::td_api::error::ID)
         {
           LOG_WARNING("get chats of folder %d failed", folderId);
@@ -2594,7 +2596,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
 
         auto chats = td::move_tl_object_as<td::td_api::chats>(object);
         auto folder = m_ChatFolderChats.find(folderId);
-        if (!chats || folder == m_ChatFolderChats.end()) return; // dropped while it loaded
+        if (folder == m_ChatFolderChats.end()) return; // dropped while it loaded
 
         folder->second = std::set<int64_t>(chats->chat_ids_.begin(), chats->chat_ids_.end());
         CallMessageHandler(ChatFoldersState(0));
@@ -3329,7 +3331,7 @@ void TgChat::Impl::SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, boo
   if (folder == m_ChatFolderChats.end()) return;
 
   const bool changed = p_IsMember ? folder->second.insert(p_ChatId).second : (folder->second.erase(p_ChatId) > 0);
-  if (changed)
+  if (changed && !m_LoadingChatFolders.count(p_FolderId))
   {
     LOG_TRACE("chat folder %d member %lld %d", p_FolderId, (long long)p_ChatId, p_IsMember);
     CallMessageHandler(ChatFoldersState(0));
