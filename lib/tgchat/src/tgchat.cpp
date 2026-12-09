@@ -2738,7 +2738,15 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   },
   [this](td::td_api::updateChatLastMessage& update)
   {
-    if (m_IncludeForumTopics) {
+    // Only a chat in Telegram's main list becomes a chat row. Loading a folder's list that names chats outside it
+    // makes TDLib load the archive and send this update for each archived chat it learns of (PCL-2239).
+    const bool inMainList = std::any_of(update.positions_.begin(), update.positions_.end(),
+                                        [](const td::td_api::object_ptr<td::td_api::chatPosition>& position)
+    {
+      return position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID) &&
+             (position->order_ != 0);
+    });
+    if (m_IncludeForumTopics && inMainList) {
       auto request = std::make_shared<DeferGetChatDetailsRequest>();
       request->chatIds = {StrUtil::NumToHex(update.chat_id_)};
       SendRequest(request);
