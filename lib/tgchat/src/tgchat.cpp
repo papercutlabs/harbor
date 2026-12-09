@@ -290,6 +290,10 @@ private:
   // TDLib lists in each (Duet's Show Chats From). Read and written on TDLib's response thread only.
   std::vector<std::pair<int32_t, std::string>> m_ChatFolders;
   std::map<int32_t, std::set<int64_t>> m_ChatFolderChats;
+  // Chats with a live new message this run, and chats whose updateChatLastMessage named no main-list position and
+  // followed no live message, so made no row (PCL-2239). Response thread only.
+  std::set<int64_t> m_LiveMessageChats;
+  std::set<int64_t> m_HeldLastMessageChats;
   std::shared_ptr<ChatFoldersNotify> ChatFoldersState(uint64_t p_RequestId) const;
   void SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember);
   int64_t m_CurrentChat = 0;
@@ -2270,6 +2274,8 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("new msg update");
 
+    if (update_new_message.message_) m_LiveMessageChats.insert(update_new_message.message_->chat_id_);
+
     auto message = td::move_tl_object_as<td::td_api::message>(update_new_message.message_);
     ChatMessage chatMessage;
     TdMessageConvert(*message, chatMessage);
@@ -2395,6 +2401,13 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     if (!delete_messages.is_permanent_ || delete_messages.from_cache_) return;
 
     LOG_TRACE("delete messages update");
+
+    if (m_HeldLastMessageChats.erase(delete_messages.chat_id_) && m_IncludeForumTopics)
+    {
+      auto request = std::make_shared<DeferGetChatDetailsRequest>();
+      request->chatIds = {StrUtil::NumToHex(delete_messages.chat_id_)};
+      SendRequest(request);
+    }
 
     std::string chatId = StrUtil::NumToHex(delete_messages.chat_id_);
     std::vector<std::int64_t> msgIds = delete_messages.message_ids_;
@@ -2738,15 +2751,22 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   },
   [this](td::td_api::updateChatLastMessage& update)
   {
-    // Only a chat in Telegram's main list becomes a chat row. Loading a folder's list that names chats outside it
-    // makes TDLib load the archive and send this update for each archived chat it learns of (PCL-2239).
+    // Loading a folder's list that names chats outside the main list makes TDLib load the archive and send this
+    // update for each archived chat it learns of, with no new message (PCL-2239). Such a chat makes no row. A chat
+    // in the main list, or one with a live message this run (TDLib sends updateNewMessage first), is fetched as
+    // before; one whose update is held is fetched if a message in it is then deleted (TDLib sends
+    // updateDeleteMessages after this update).
     const bool inMainList = std::any_of(update.positions_.begin(), update.positions_.end(),
                                         [](const td::td_api::object_ptr<td::td_api::chatPosition>& position)
     {
       return position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID) &&
              (position->order_ != 0);
     });
-    if (m_IncludeForumTopics && inMainList) {
+    if (m_IncludeForumTopics && !inMainList && !m_LiveMessageChats.count(update.chat_id_))
+    {
+      m_HeldLastMessageChats.insert(update.chat_id_);
+    }
+    else if (m_IncludeForumTopics) {
       auto request = std::make_shared<DeferGetChatDetailsRequest>();
       request->chatIds = {StrUtil::NumToHex(update.chat_id_)};
       SendRequest(request);
