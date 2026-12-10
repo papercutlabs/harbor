@@ -81,6 +81,18 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
             assert 'Find a conversation' not in t.text
             passed('Direct --picker opens actual conversation in same CLI')
         finally:t.close()
+        # PCL-2275: a forum topic Telegram reports closed is left out of the picker file Duet's command palette reads.
+        rooms=base/'rooms-profile';snapshot=rooms/'picker.tsv'
+        t=Terminal(cols=76,rows=30,config_dir=rooms,executable=EXE,extra_env={**env,'HARBOR_DEMO_SEARCH_ROOMS':'1','DUET_HARBOR_CATALOGUE':str(rooms/'conversations-v1.tsv'),'DUET_HARBOR_PICKER_SNAPSHOT':str(snapshot)})
+        try:
+            names=lambda:[bytes.fromhex(row.split('\t')[4]).decode() for row in snapshot.read_text().splitlines()[1:]] if snapshot.exists() else []
+            t.wait_for(lambda:'PA · SBF > PA · SBF · Engagement Lead' in names(),'No picker file with the search rooms')
+            names=names()
+            assert names.count('PA · SBF')==2 and names.count('PA')==1,names # the group, and the forum PA · SBF listed as a whole; the forum PA
+            for name in ('PA > Prospaq (PA-535)','PA · SBF > PA · SBF · Engagement Lead'):assert name in names,names
+            assert not any('SBF (PA-534)' in name for name in names),names
+            passed('A closed forum topic is left out of the picker file; open topics, the group and both forums stay')
+        finally:t.close()
     finally:
         owner.close();owner.wait_backend_shutdown()
 if ROOT:(ROOT/'cli-proof-result.json').write_text(json.dumps({'checks':checks,'executable':str(EXE),'passed':len(checks)},indent=2)+'\n')

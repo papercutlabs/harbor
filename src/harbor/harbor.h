@@ -99,6 +99,8 @@ private:
     bool previewNative = false; // preview came from native text: show it literally, never parse it
     // one-to-one with a person, and pinned in the main list: what Duet's Hide Personal Chats reads from the picker file
     bool person = false, pinned = false;
+    // a forum topic Telegram reports closed: left out of the two files Duet reads for ⌘K, still listed in Harbor's own list
+    bool closed = false;
     // per-message presentation the user chose: revealed spoilers, expanded quotes
     std::set<std::string> revealed, expanded;
     // messages fetched out of sequence (reply originals, search hits) older than loaded history;

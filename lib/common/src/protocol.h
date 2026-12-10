@@ -136,6 +136,7 @@ enum MessageType
   CallbackQueryAnswerNotifyType,
   MessageKeyboardNotifyType,
   PersonChatNotifyType,
+  ForumTopicStateNotifyType,
 };
 
 struct ContactInfo
@@ -860,6 +861,18 @@ public:
     : ServiceMessage(p_ProfileId) { }
   virtual MessageType GetMessageType() const { return PersonChatNotifyType; }
   std::string chatId;
+};
+
+// Whether each forum topic in one fetched page is closed in Telegram (TDLib's forumTopicInfo.is_closed), for every
+// topic, open or closed, so a reopened topic is told too. The Telegram backend sends it after the page's NewChatsNotify,
+// with that notify's requestId. The key is the topic's conversation id.
+class ForumTopicStateNotify : public ServiceMessage
+{
+public:
+  explicit ForumTopicStateNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ForumTopicStateNotifyType; }
+  std::map<std::string, bool> closed;
 };
 
 class UpdateArchivedNotify : public ServiceMessage
