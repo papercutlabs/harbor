@@ -1301,8 +1301,25 @@ Harbor::PublishConversationCatalogue()
 
   constexpr size_t sizeLimit = 8 * 1024 * 1024;
   std::string catalogue = "pcl.harbor.conversations.v1\n";
-  // v2 adds whether a chat is one-to-one with a person and whether it is pinned, for Duet's Hide Personal Chats
-  std::string snapshot = "pcl.harbor.picker.v2\n";
+  // v3: first one line per Telegram folder, "folder", hex(profile), the folder's number and hex(its name), in Telegram's
+  // order; then the chat rows, which carry the chat's folder numbers last, comma-separated (Duet's Show Chats From)
+  std::string snapshot = "pcl.harbor.picker.v3\n";
+  std::map<std::string, std::string> chatFolders; // Key(profile, chat) -> its folder numbers
+  for (const auto& profile : m_ChatFolders)
+  {
+    if (!supported(profile.first)) continue;
+    for (const auto& folder : profile.second)
+    {
+      const auto number = std::to_string(folder.id);
+      snapshot += std::string("folder\t") + StrUtil::StrToHex(HarborRoute::DuetProfile(profile.first)) + '\t' + number + '\t' +
+        StrUtil::StrToHex(folder.name) + '\n';
+      for (const auto& chat : folder.chatIds)
+      {
+        auto& numbers = chatFolders[Key(profile.first, chat)];
+        numbers += (numbers.empty() ? "" : ",") + number;
+      }
+    }
+  }
   for (const auto& entry : m_Chats)
   {
     const auto& c = entry.second;
@@ -1318,8 +1335,11 @@ Harbor::PublishConversationCatalogue()
     catalogue += row + '\n';
     if (catalogue.size() > sizeLimit) return;
     if (wantsPreview && snapshot.size() <= sizeLimit)
+    {
+      const auto folders = chatFolders.find(Key(c.profile, base));
       snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
-        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\n';
+        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (folders == chatFolders.end() ? "" : folders->second) + '\n';
+    }
   }
   PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
   if (wantsPreview && snapshot.size() <= sizeLimit)
@@ -1837,6 +1857,13 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
         }
       }
+      break;
+    }
+    case ChatFoldersNotifyType:
+    {
+      auto n = std::static_pointer_cast<ChatFoldersNotify>(e);
+      m_ChatFolders[p] = n->folders;
+      if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
       break;
     }
     case UpdatePinNotifyType:

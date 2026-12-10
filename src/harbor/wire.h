@@ -541,6 +541,17 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       for (auto& t : n->closed) { w.S(t.first); w.B(t.second); }
       break;
     }
+    case ChatFoldersNotifyType:
+    {
+      auto n = std::static_pointer_cast<ChatFoldersNotify>(p);
+      w.U32((uint32_t)n->folders.size());
+      for (auto& f : n->folders)
+      {
+        w.I32(f.id); w.S(f.name); w.U32((uint32_t)f.chatIds.size());
+        for (auto& c : f.chatIds) w.S(c);
+      }
+      break;
+    }
     default:
       return false; // not consumed by Harbor windows
   }
@@ -687,6 +698,18 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
     {
       auto n = std::make_shared<ForumTopicStateNotify>(profileId);
       for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i) { auto id = r.S(); n->closed[id] = r.B(); }
+      p = n;
+      break;
+    }
+    case ChatFoldersNotifyType:
+    {
+      auto n = std::make_shared<ChatFoldersNotify>(profileId);
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i)
+      {
+        ChatFolder f; f.id = r.I32(); f.name = r.S();
+        for (uint32_t j = 0, d = r.Count(); r.ok && j < d; ++j) f.chatIds.push_back(r.S());
+        n->folders.push_back(f);
+      }
       p = n;
       break;
     }

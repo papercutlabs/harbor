@@ -265,6 +265,8 @@ private:
   std::string m_LastConversationCatalogue;
   std::string m_LastDuetPickerSnapshot;
   bool m_ConversationCatalogueDirty = false;
+  // Each profile's Telegram folders in Telegram's order, with the chats in each, as the backend last sent them whole
+  std::map<std::string, std::vector<ChatFolder>> m_ChatFolders;
   void Merge(Conversation&, const std::vector<ChatMessage>&, bool outOfSequence = false);
   bool OpenChat(const std::string&);
   void Fetch(Conversation&, bool older = false, bool automatic = false);

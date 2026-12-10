@@ -12,9 +12,11 @@
 #include "photoutil.h"
 #include "viewchats.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -109,6 +111,7 @@ public:
   Impl()
   {
     m_ProfileId = TgChat::GetName();
+    m_RunStart = std::time(nullptr);
   }
 
   virtual ~Impl()
@@ -285,6 +288,32 @@ private:
   std::map<int64_t, ChatType> m_ChatTypes;
   // users that are bots, from updateUser, which TDLib sends before any chat that names the user
   std::set<int64_t> m_BotUserIds;
+  // The account's Telegram folders in Telegram's order, number and name, from updateChatFolders, and the chats
+  // TDLib lists in each (Duet's Show Chats From). Read and written on TDLib's response thread only.
+  std::vector<std::pair<int32_t, std::string>> m_ChatFolders;
+  std::map<int32_t, std::set<int64_t>> m_ChatFolderChats;
+  // Folders whose first getChats has not replied: their membership changes update the set but send nothing, and the
+  // reply sends the state once.
+  std::set<int32_t> m_LoadingChatFolders;
+  // Which chats may become rows in Duet (PCL-2239). A chat does when it is in Telegram's main list, or when it gets a
+  // message sent while this backend runs. Loading a folder's list makes TDLib load the archive too, and for an archived
+  // supergroup or channel whose stored state is behind it replays the missed messages, edits and deletions as updates
+  // (getChannelDifference, td MessagesManager.cpp 12908, 35013, 35022, 35119), dated before this run. Without this
+  // rule each would make a row. Response thread only.
+  int64_t m_RunStart = 0;
+  std::set<int64_t> m_MainListChats;
+  std::set<int64_t> m_LiveMessageChats;
+  bool MayMakeRow(int64_t chat) const
+  {
+    return !m_IncludeForumTopics || m_MainListChats.count(chat) || m_LiveMessageChats.count(chat);
+  }
+  void SetMainListMember(int64_t chat, bool isMember)
+  {
+    if (isMember) m_MainListChats.insert(chat);
+    else m_MainListChats.erase(chat);
+  }
+  std::shared_ptr<ChatFoldersNotify> ChatFoldersState(uint64_t p_RequestId) const;
+  void SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember);
   int64_t m_CurrentChat = 0;
   std::map<uint32_t, int64_t> m_ViewChats; // view -> its current chat
   std::map<int64_t, int> m_OpenChatRefs; // open TDLib chat -> number of views showing it
@@ -661,6 +690,9 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           Status::Clear(m_ProfileId, Status::FlagFetching);
 
           if (object->get_id() == td::td_api::error::ID) return;
+
+          // A window that asks for its chats also learns the folders, which TDLib announced before it attached.
+          CallMessageHandler(ChatFoldersState(getChatsRequest->requestId));
 
           auto chats = td::move_tl_object_as<td::td_api::chats>(object);
           if (chats->chat_ids_.size() == 0) return;
@@ -2198,6 +2230,10 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("new chat update");
 
+    for (const auto& position : update_new_chat.chat_->positions_)
+      if (position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID))
+        SetMainListMember(update_new_chat.chat_->id_, position->order_ != 0);
+
     const int64_t contactId = update_new_chat.chat_->id_;
     ContactInfo contactInfo;
     contactInfo.id = StrUtil::NumToHex(contactId);
@@ -2261,6 +2297,12 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     LOG_TRACE("new msg update");
 
     auto message = td::move_tl_object_as<td::td_api::message>(update_new_message.message_);
+    // Only a supergroup's or channel's missed messages are replayed when a list loads; a message dated before this run
+    // there is not live. Any other chat's new message is live, as in 0.1.44.
+    const bool replayable = message->chat_id_ <= -1000000000000ll;
+    if (!replayable || (message->date_ >= m_RunStart)) m_LiveMessageChats.insert(message->chat_id_);
+    if (!MayMakeRow(message->chat_id_)) return;
+
     ChatMessage chatMessage;
     TdMessageConvert(*message, chatMessage);
 
@@ -2386,6 +2428,8 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
 
     LOG_TRACE("delete messages update");
 
+    if (!MayMakeRow(delete_messages.chat_id_)) return;
+
     std::string chatId = StrUtil::NumToHex(delete_messages.chat_id_);
     std::vector<std::int64_t> msgIds = delete_messages.message_ids_;
     for (const auto& msgId : msgIds)
@@ -2473,6 +2517,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("update message content");
 
+    if (!MayMakeRow(update_message_content.chat_id_)) return;
     int64_t chatId = update_message_content.chat_id_;
     int64_t msgId = update_message_content.message_id_;
 
@@ -2487,6 +2532,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("update message edited");
 
+    if (!MayMakeRow(update_message_edited.chat_id_)) return;
     int64_t chatId = update_message_edited.chat_id_;
     int64_t msgId = update_message_edited.message_id_;
 
@@ -2508,6 +2554,55 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     newMessageIsPinnedNotify->isPinned = update_message_is_pinned.is_pinned_;
     CallMessageHandler(newMessageIsPinnedNotify);
   },
+  [this](td::td_api::updateChatFolders& update_chat_folders)
+  {
+    LOG_TRACE("update chat folders");
+
+    // A folder's chats are asked for once, when its number first appears; after that TDLib reports each chat that
+    // joins or leaves it as updateChatPosition on its list. A later update only renames or drops folders.
+    std::vector<std::pair<int32_t, std::string>> folders;
+    std::vector<int32_t> added;
+    for (const auto& info : update_chat_folders.chat_folders_)
+    {
+      folders.push_back(std::make_pair(info->id_, info->name_->text_->text_));
+      if (!m_ChatFolderChats.count(info->id_))
+      {
+        m_ChatFolderChats[info->id_];
+        m_LoadingChatFolders.insert(info->id_);
+        added.push_back(info->id_);
+      }
+    }
+    for (auto it = m_ChatFolderChats.begin(); it != m_ChatFolderChats.end();)
+    {
+      const int32_t id = it->first;
+      const bool kept = std::any_of(folders.begin(), folders.end(), [id](const std::pair<int32_t, std::string>& f) { return f.first == id; });
+      it = kept ? std::next(it) : m_ChatFolderChats.erase(it);
+    }
+    m_ChatFolders = folders;
+    CallMessageHandler(ChatFoldersState(0));
+
+    for (const int32_t folderId : added)
+    {
+      int32_t limit = std::numeric_limits<int32_t>::max(); // no limit
+      SendQuery(td::td_api::make_object<td::td_api::getChats>(td::td_api::make_object<td::td_api::chatListFolder>(folderId), limit),
+                [this, folderId](Object object)
+      {
+        m_LoadingChatFolders.erase(folderId);
+        if (object->get_id() == td::td_api::error::ID)
+        {
+          LOG_WARNING("get chats of folder %d failed", folderId);
+          return;
+        }
+
+        auto chats = td::move_tl_object_as<td::td_api::chats>(object);
+        auto folder = m_ChatFolderChats.find(folderId);
+        if (folder == m_ChatFolderChats.end()) return; // dropped while it loaded
+
+        folder->second = std::set<int64_t>(chats->chat_ids_.begin(), chats->chat_ids_.end());
+        CallMessageHandler(ChatFoldersState(0));
+      });
+    }
+  },
   [this](td::td_api::updateChatPosition& update_chat_position)
   {
     LOG_TRACE("update chat position");
@@ -2519,6 +2614,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       if (chatList && (chatList->get_id() == td::td_api::chatListMain::ID))
       {
         std::string chatId = StrUtil::NumToHex(update_chat_position.chat_id_);
+        SetMainListMember(update_chat_position.chat_id_, position->order_ != 0);
         if (position->order_ == 0)
         {
           // position 0 indicates removal
@@ -2554,6 +2650,12 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
           updateArchivedNotify->isArchived = isArchived;
           CallMessageHandler(updateArchivedNotify);
         }
+      }
+      else if (chatList && (chatList->get_id() == td::td_api::chatListFolder::ID))
+      {
+        // order 0: the chat left the folder
+        const int32_t folderId = static_cast<const td::td_api::chatListFolder&>(*chatList).chat_folder_id_;
+        SetChatFolderMember(update_chat_position.chat_id_, folderId, position->order_ != 0);
       }
       else if (chatList && (chatList->get_id() == td::td_api::chatListArchive::ID))
       {
@@ -2621,7 +2723,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       newMessageReactionsNotify->reactions.replaceCount = true;
     }
 
-    CallMessageHandler(newMessageReactionsNotify);
+    if (MayMakeRow(update_message_interaction_info.chat_id_)) CallMessageHandler(newMessageReactionsNotify);
   },
   [this](td::td_api::updateChatUnreadReactionCount& update_chat_unread_reaction_count)
   {
@@ -2629,6 +2731,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
 
     // @todo: consider only fetching for current chat, and/or when switching chat.
     int64_t chatId = update_chat_unread_reaction_count.chat_id_;
+    if (!MayMakeRow(chatId)) return;
 
     std::shared_ptr<GetUnreadReactionsRequest> getUnreadReactionsRequest =
       std::make_shared<GetUnreadReactionsRequest>();
@@ -2673,7 +2776,17 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   },
   [this](td::td_api::updateChatLastMessage& update)
   {
-    if (m_IncludeForumTopics) {
+    // Loading a folder's list that names chats outside the main list makes TDLib load the archive and send this
+    // update for each archived chat it learns of (PCL-2239). Only a chat that may make a row is fetched; for a live
+    // message TDLib sends updateNewMessage first (td MessagesManager.cpp 11953, 11993).
+    const bool inMainList = std::any_of(update.positions_.begin(), update.positions_.end(),
+                                        [](const td::td_api::object_ptr<td::td_api::chatPosition>& position)
+    {
+      return position && position->list_ && (position->list_->get_id() == td::td_api::chatListMain::ID) &&
+             (position->order_ != 0);
+    });
+    SetMainListMember(update.chat_id_, inMainList);
+    if (m_IncludeForumTopics && MayMakeRow(update.chat_id_)) {
       auto request = std::make_shared<DeferGetChatDetailsRequest>();
       request->chatIds = {StrUtil::NumToHex(update.chat_id_)};
       SendRequest(request);
@@ -2685,7 +2798,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
-    if (m_IncludeForumTopics && update.info_) FetchForumTopics(update.info_->chat_id_, GetContactName(update.info_->chat_id_));
+    if (m_IncludeForumTopics && update.info_ && MayMakeRow(update.info_->chat_id_)) FetchForumTopics(update.info_->chat_id_, GetContactName(update.info_->chat_id_));
   },
   [this](td::td_api::updateSupergroup& update)
   {
@@ -3187,6 +3300,41 @@ void TgChat::Impl::AuthInputLoop()
       default:
         break;
     }
+  }
+}
+
+std::shared_ptr<ChatFoldersNotify> TgChat::Impl::ChatFoldersState(uint64_t p_RequestId) const
+{
+  auto chatFoldersNotify = std::make_shared<ChatFoldersNotify>(m_ProfileId);
+  chatFoldersNotify->requestId = p_RequestId;
+  for (const auto& folder : m_ChatFolders)
+  {
+    ChatFolder chatFolder;
+    chatFolder.id = folder.first;
+    chatFolder.name = folder.second;
+    auto chats = m_ChatFolderChats.find(folder.first);
+    if (chats != m_ChatFolderChats.end())
+    {
+      for (const int64_t chatId : chats->second)
+      {
+        chatFolder.chatIds.push_back(StrUtil::NumToHex(chatId));
+      }
+    }
+    chatFoldersNotify->folders.push_back(chatFolder);
+  }
+  return chatFoldersNotify;
+}
+
+void TgChat::Impl::SetChatFolderMember(int64_t p_ChatId, int32_t p_FolderId, bool p_IsMember)
+{
+  auto folder = m_ChatFolderChats.find(p_FolderId);
+  if (folder == m_ChatFolderChats.end()) return;
+
+  const bool changed = p_IsMember ? folder->second.insert(p_ChatId).second : (folder->second.erase(p_ChatId) > 0);
+  if (changed && !m_LoadingChatFolders.count(p_FolderId))
+  {
+    LOG_TRACE("chat folder %d member %lld %d", p_FolderId, (long long)p_ChatId, p_IsMember);
+    CallMessageHandler(ChatFoldersState(0));
   }
 }
 
