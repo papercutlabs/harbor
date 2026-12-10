@@ -31,6 +31,10 @@ Sources: PCL-1302, Teren’s automatic-download ruling in Telegram 11705 and Pre
 
 Source: PCL-1612, Teren’s inline photo request in Telegram 13127. PCL-550, Teren’s report in Telegram 13508 that a reopened draft had lost its screenshot.
 
-14. Tell Duet, in the picker file it reads, the account's Telegram folders by number and name and which folders each chat is in, kept current as chats join or leave a folder while Harbor runs, so Duet's ⌘K can list only the chats of the folder its user picks.
+14. Keep a forum topic that Telegram reports closed out of the conversation files Duet reads for ⌘K (`conversations-v1.tsv` and the picker file), so a closed topic gives no row there. It stays in Harbor's own chat list, and it returns to the files when Telegram reopens it.
+
+Source: PCL-2275, Teren’s report in Telegram 14260 that typing "sbf" in ⌘K listed four rows, one of them the closed topic "SBF (PA-534)".
+
+15. Tell Duet, in the picker file it reads, the account's Telegram folders by number and name and which folders each chat is in, kept current as chats join or leave a folder while Harbor runs, so Duet's ⌘K can list only the chats of the folder its user picks.
 
 Source: PCL-2239, Amelia's request in Donna DM 999 (relayed in Donna CNS b86abd72): "i want to structure it such that duet only shows my pcl chats and not my personal ones is that possible".

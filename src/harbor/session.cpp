@@ -273,6 +273,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // 0.1.43 keeps the 0.1.42 contract. A message kind Harbor has no words for reads as TDLib's own name for it in plain
   // words, in the Telegram backend's text only.
   // 0.1.44 keeps the 0.1.43 contract. Page Up and Page Down in a chat move by Duet's chosen share of the pane.
+  // 0.1.45 appends the ForumTopicState notify: whether each fetched forum topic is closed in Telegram, for Duet's
+  // chat files. Every other message keeps the 0.1.44 contract. An older backend never sends it, so its windows
+  // list every topic.
   // 0.1.45 appends the ChatFolders notify for Duet's Show Chats From; every other message keeps the 0.1.44 contract.
   // An older backend sends none, so its windows write no folders into Duet's picker file until it restarts.
   // No general semver range.
@@ -1001,7 +1004,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case RequestAppExitNotifyType: case NewMessageReactionsNotifyType: case AvailableReactionsNotifyType:
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
-      case UpdatePinNotifyType: case PersonChatNotifyType: case ChatFoldersNotifyType:
+      case UpdatePinNotifyType: case PersonChatNotifyType: case ForumTopicStateNotifyType: case ChatFoldersNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)

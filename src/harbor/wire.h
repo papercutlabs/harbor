@@ -534,6 +534,13 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
     { auto n = std::static_pointer_cast<UpdatePinNotify>(p); w.B(n->success); w.S(n->chatId); w.B(n->isPinned); w.I64(n->timePinned); break; }
     case PersonChatNotifyType:
     { auto n = std::static_pointer_cast<PersonChatNotify>(p); w.S(n->chatId); break; }
+    case ForumTopicStateNotifyType:
+    {
+      auto n = std::static_pointer_cast<ForumTopicStateNotify>(p);
+      w.U32((uint32_t)n->closed.size());
+      for (auto& t : n->closed) { w.S(t.first); w.B(t.second); }
+      break;
+    }
     case ChatFoldersNotifyType:
     {
       auto n = std::static_pointer_cast<ChatFoldersNotify>(p);
@@ -687,6 +694,13 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
     }
     case PersonChatNotifyType:
     { auto n = std::make_shared<PersonChatNotify>(profileId); n->chatId = r.S(); p = n; break; }
+    case ForumTopicStateNotifyType:
+    {
+      auto n = std::make_shared<ForumTopicStateNotify>(profileId);
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i) { auto id = r.S(); n->closed[id] = r.B(); }
+      p = n;
+      break;
+    }
     case ChatFoldersNotifyType:
     {
       auto n = std::make_shared<ChatFoldersNotify>(profileId);
