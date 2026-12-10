@@ -44,6 +44,7 @@ struct DuetChat
   const char* title;
   int minutesAgo;
   std::vector<DuetMessage> messages;
+  bool closed = false; // a forum topic Telegram reports closed (forumTopicInfo.is_closed)
 
   std::string Id() const { return topicId ? TelegramForum::ConversationId(roomId, topicId) : StrUtil::NumToHex(roomId); }
   std::string Name() const { return topicId ? std::string(room) + " > " + title : room; }
@@ -115,12 +116,32 @@ DuetPersonalChats()
     { { 7100000000LL, 0, "Saved Messages", "", 45, { { "self", "Passport renewal form, page 2." } } }, false, false },
   };
 }
-// The fork's Duet chats with the personal fixtures after them.
+// The chats of Teren's "sbf" search in Duet's command palette (HARBOR_DEMO_SEARCH_ROOMS=1, PCL-2275): a group whose
+// room moved into a forum, a forum "PA" holding a closed topic and an open one, and a forum "PA · SBF" holding the
+// topic the room moved to. Harbor lists each forum as a whole too, as it does every forum.
+constexpr int64_t SearchOldGroup = -100123450101LL;
+constexpr int64_t SearchForumPA = -100123450102LL;
+constexpr int64_t SearchForumSBF = -100123450103LL;
+std::vector<DuetChat>
+DuetSearchRooms()
+{
+  if (!getenv("HARBOR_DEMO_SEARCH_ROOMS")) return {};
+  return {
+    { SearchOldGroup, 0, "PA · SBF", "", 70, { { "kleya", "This room has moved to the topic \"PA · SBF · Engagement Lead\" in the PA · SBF forum" } } },
+    { SearchForumPA, 0, "PA", "", 80, { { "kleya", "Forum PA" } } },
+    { SearchForumPA, 5001, "PA", "SBF (PA-534)", 75, { { "kleya", "Forum topic is closed toggled" } }, true },
+    { SearchForumPA, 5002, "PA", "Prospaq (PA-535)", 65, { { "kleya", "The shortlist is ready." } } },
+    { SearchForumSBF, 0, "PA · SBF", "", 60, { { "kleya", "Forum PA · SBF" } } },
+    { SearchForumSBF, 7001, "PA · SBF", "PA · SBF · Engagement Lead", 50, { { "kleya", "The engagement notes are in this topic." } } },
+  };
+}
+// The fork's Duet chats with the personal and search fixtures after them.
 std::vector<DuetChat>
 DuetListedChats()
 {
   auto chats = DuetChats();
   for (auto& personal : DuetPersonalChats()) chats.push_back(personal.chat);
+  for (auto& room : DuetSearchRooms()) chats.push_back(room);
   return chats;
 }
 // UTF-16 length, the unit native ranges use
@@ -715,6 +736,11 @@ HarborDemo::SendRequest(std::shared_ptr<RequestMessage> request)
         n->chatInfos.push_back(c);
       }
       Emit(n);
+      auto topics = std::make_shared<ForumTopicStateNotify>(m_Id);
+      topics->requestId = request->requestId;
+      for (const auto& room : DuetSearchRooms())
+        if (room.topicId && m_Messages.count(room.Id())) topics->closed[room.Id()] = room.closed;
+      if (!topics->closed.empty()) Emit(topics);
       for (const auto& personal : DuetPersonalChats())
         if (personal.person && m_Messages.count(personal.chat.Id()))
         {

@@ -30,3 +30,7 @@ Sources: PCL-1302, Teren’s automatic-download ruling in Telegram 11705 and Pre
 13. Paste photos directly into the current draft. Keep the caption and caret in the composer, show pending photos above it, and let the user preview or remove each one before they send. Keep the staged photos with their chat when the user switches conversations in the window, and with the draft text when the window closes and the chat is opened again.
 
 Source: PCL-1612, Teren’s inline photo request in Telegram 13127. PCL-550, Teren’s report in Telegram 13508 that a reopened draft had lost its screenshot.
+
+14. Keep a forum topic that Telegram reports closed out of the conversation files Duet reads for ⌘K (`conversations-v1.tsv` and the picker file), so a closed topic gives no row there. It stays in Harbor's own chat list, and it returns to the files when Telegram reopens it.
+
+Source: PCL-2275, Teren’s report in Telegram 14260 that typing "sbf" in ⌘K listed four rows, one of them the closed topic "SBF (PA-534)".

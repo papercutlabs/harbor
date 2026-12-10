@@ -4368,9 +4368,11 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     auto result = td::move_tl_object_as<td::td_api::forumTopics>(object);
     auto names = std::make_shared<NewContactsNotify>(m_ProfileId);
     auto chats = std::make_shared<NewChatsNotify>(m_ProfileId);
+    auto states = std::make_shared<ForumTopicStateNotify>(m_ProfileId);
     chats->success = true;
     names->requestId = requestId;
     chats->requestId = requestId;
+    states->requestId = requestId;
     for (auto& topic : result->topics_) {
       if (!topic->info_) continue;
       ContactInfo contact;
@@ -4385,9 +4387,11 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
       info.lastMessageTime = info.isPinned ? topic->order_ : info.actualLastMessageTime;
       if (topic->last_message_) { ChatMessage last; TdMessageConvert(*topic->last_message_, last); info.lastMessageText = (last.isOutgoing ? "You: " : "") + (last.text.empty() && !last.fileInfo.empty() ? "Attachment" : RichText::Preview(last.richText, last.text)); RichText::Message decoded; info.lastMessageNative = !(last.text.empty() && !last.fileInfo.empty()) && RichText::Decode(last.richText, decoded); }
       chats->chatInfos.push_back(info);
+      states->closed[info.id] = topic->info_->is_closed_;
     }
     CallMessageHandler(names);
     CallMessageHandler(chats);
+    if (!states->closed.empty()) CallMessageHandler(states);
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
       FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
     else { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); }

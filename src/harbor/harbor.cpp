@@ -1306,7 +1306,7 @@ Harbor::PublishConversationCatalogue()
   for (const auto& entry : m_Chats)
   {
     const auto& c = entry.second;
-    if (!supported(c.profile) || c.name.empty() || c.name == c.id || c.name.size() > 2048) continue;
+    if (!supported(c.profile) || c.name.empty() || c.name == c.id || c.name.size() > 2048 || c.closed) continue;
     const auto chat = TelegramForum::ChatNumber(c.id);
     const auto topic = TelegramForum::TopicNumber(c.id);
     if (!chat || c.id != (topic ? TelegramForum::ConversationId(chat, topic) : StrUtil::NumToHex(chat))) continue;
@@ -1822,6 +1822,20 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       {
         chat->second.person = true;
         if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
+      break;
+    }
+    case ForumTopicStateNotifyType:
+    {
+      auto n = std::static_pointer_cast<ForumTopicStateNotify>(e);
+      for (const auto& topic : n->closed)
+      {
+        auto chat = m_Chats.find(Key(p, topic.first));
+        if (chat != m_Chats.end() && chat->second.closed != topic.second)
+        {
+          chat->second.closed = topic.second;
+          if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+        }
       }
       break;
     }
