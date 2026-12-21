@@ -136,6 +136,8 @@ enum MessageType
   CallbackQueryAnswerNotifyType,
   MessageKeyboardNotifyType,
   PersonChatNotifyType,
+  ForumTopicStateNotifyType,
+  ChatFoldersNotifyType,
 };
 
 struct ContactInfo
@@ -860,6 +862,37 @@ public:
     : ServiceMessage(p_ProfileId) { }
   virtual MessageType GetMessageType() const { return PersonChatNotifyType; }
   std::string chatId;
+};
+
+// Whether each forum topic in one fetched page is closed in Telegram (TDLib's forumTopicInfo.is_closed), for every
+// topic, open or closed, so a reopened topic is told too. The Telegram backend sends it after the page's NewChatsNotify,
+// with that notify's requestId. The key is the topic's conversation id.
+class ForumTopicStateNotify : public ServiceMessage
+{
+public:
+  explicit ForumTopicStateNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ForumTopicStateNotifyType; }
+  std::map<std::string, bool> closed;
+};
+
+// One of the account's Telegram folders: its number, its name and the chats TDLib lists in it.
+struct ChatFolder
+{
+  int32_t id = 0;
+  std::string name;
+  std::vector<std::string> chatIds;
+};
+
+// The account's Telegram folders in Telegram's order, whole (Duet's Show Chats From). The Telegram backend sends it
+// when a folder or a folder's chats change, and to a window that asks for its chats.
+class ChatFoldersNotify : public ServiceMessage
+{
+public:
+  explicit ChatFoldersNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ChatFoldersNotifyType; }
+  std::vector<ChatFolder> folders;
 };
 
 class UpdateArchivedNotify : public ServiceMessage
