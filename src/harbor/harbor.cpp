@@ -6356,7 +6356,8 @@ Harbor::ReadInput()
   auto event = HarborInputPoll(20);
   if (event.kind == 0 && event.action == 0)
   {
-    const auto* c = Current(); // a chat just opened is blank until its messages come
+    // A chat just opened is blank until its messages come; a held mouse button keeps them waiting (Run).
+    const auto* c = m_MouseDown ? nullptr : Current();
     if (m_InputUnsettled && !m_Dirty && !(c && c->fetching)) { m_InputUnsettled = false; TestMark("settled"); }
   }
   else if (event.kind != 6) // a colour report answers Harbor's own question
