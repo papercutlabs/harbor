@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         result = call(['--version'])
         assert result.returncode == 0 and not result.stderr
     finally: os.close(logfd)
-    assert not trace.read_text(), 'contended log should be dropped instead of waiting'
+    assert events('process.entry') and events('process.exit'), 'a busy log must keep its rows without waiting'
     # Rotation leaves the next entry readable and bounds the main stream.
     trace.write_text('x' * (5 * 1024 * 1024 + 1))
     result = call(['--version'])
