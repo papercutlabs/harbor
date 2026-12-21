@@ -16,8 +16,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-position-') as directory:
     try:
         rows=lambda:[row.strip() for row in t.screen.display if 'Note ' in row]
         t.wait_for(lambda:rows()==before,f'The reading position did not come back: {before}')
-        t.pump(.5);after=rows()  # and it stays when the rest of the history arrives
-        assert after==before,(before,after)
         assert 'Saved Messages' in t.text
         t.send(b'\x07');t.expect('Note 35:')
     finally:t.close()

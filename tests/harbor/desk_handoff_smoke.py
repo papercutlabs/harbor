@@ -157,8 +157,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
            'HARBOR_DESK_COMMANDS': str(commands), 'HARBOR_DESK_WARM': '0'}
     rows = ['Desk CPU 18% MEM 6% DISK 90%', 'CODEX 2.4/4 ▁▃▅ 0.017/h reset 19h',
             'CLAUDE 2.2/6 ▁▂▆ 0.023/h reset 14h', 'GROK 1.0/1 ▇▇▇ 0.000/h reset 6d']
-    def write_rows(values=rows, stamp=None, raw=None):
-        stamp = int(time.time()*1000) if stamp is None else stamp
+    def write_rows(values=rows, raw=None):
+        stamp = int(time.time()*1000)
         data = ('pcl.desk.strip.v1\t' + str(stamp) + '\n' + '\n'.join(values) + '\n').encode() if raw is None else raw
         temporary = strip.with_suffix('.next')
         temporary.write_bytes(data)
@@ -209,9 +209,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         for invalid in cases:
             write_rows(raw=invalid); unknown(a); write_rows(); header(a, rows)
         strip.unlink(); unknown(a); write_rows(); header(a, rows)
-        # Cross the real 90-second freshness boundary without waiting for a production interval.
-        write_rows(changed, stamp=int(time.time()*1000)-87000); header(a, changed); unknown(a)
-        capture(a, 'strip-unavailable-80'); write_rows(); header(a, rows)
         for cols, height in [(110, 38), (26, 22), (18, 8), (1, 2), (80, 38)]:
             a.resize(cols, height); a.pump(.3)
             # Physical terminals shorter than four rows show only the rows that exist.

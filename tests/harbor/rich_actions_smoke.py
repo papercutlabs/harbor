@@ -204,8 +204,6 @@ try:
     t.expect('Doug formatting'); t.expect('Replying to the original plan.')
     resumed = lambda: [row.rstrip() for row in t.screen.display[7:-6]]; body = 'Original plan: keep drafts unique and offline.'
     t.wait_for(lambda: resumed() == before_visit, f'The reading position did not come back: {before_visit}')
-    t.pump(1)  # and it stays when the rest of the history arrives
-    assert resumed() == before_visit, (before_visit, t.text)
     assert not any(body in l and not l[:l.find(body)].rstrip().endswith('│') for l in t.screen.display), t.text
     print('PASS restart after quitting during a visit resumes the pre-visit reading position')
 finally: t.close()

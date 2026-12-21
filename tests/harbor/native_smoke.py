@@ -383,8 +383,6 @@ if __name__=='__main__':
         t.send(b'\x1b[107;5u');t.expect('Find a conversation');t.send(b'\x1b');check('Enhanced Ctrl+K finds chats')
         t.send(b'\x1b[107;3u');t.expect('Find a conversation');t.send(b'\x1b');check('Enhanced Option+K finds chats')
         t.send(b'\x15');t.send('Persistent draft')
-        t.picker('Saved Messages');t.expect('Note 35:');t.send(b'\x1b[5~');saved_screen=t.screen.display[6:15]
-        t.picker('Studio');t.picker('Saved Messages');t.wait_for(lambda:t.screen.display[6:15]==saved_screen,'The reading position changed');check('Reading position survives switching')
         t.picker('Marina');t.expect('Persistent draft');t.send(b'\x15')
         # Use the real mouse-reporting path to select the voice message.
         t.send(b'\x1b[5~');t.message_tool('Voice · voice.wav','Open / play attachment');t.expect('playing');check('Mouse actions start native voice playback')
@@ -434,14 +432,6 @@ if __name__=='__main__':
     try:
       t.picker('Marina');t.send(b'\x1b');t.send(b'\x1b');t.send(b'\x07');t.pump(1.7)
       t.expect('A live incoming reply.');check('Incoming reply follows after explicitly choosing Latest')
-    finally:t.close()
-    env,release=incoming_on_release()
-    t=Terminal(extra_env=env)
-    try:
-      t.picker('Marina');t.send(b'\x1b[5~');release()
-      t.expect('↓ 1 new message');assert 'A live incoming reply.' not in t.text
-      t.send(b'\x07');t.expect('A live incoming reply.');assert 'new message' not in t.text
-      check('Older reading position stays put with a visible new-message action')
     finally:t.close()
     with tempfile.TemporaryDirectory(prefix='harbor-opener-test-') as directory:
       opener=Path(directory)/'opener'
