@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         print('PASS shared live updates')
 
         # Distinct drafts persist per slot.
-        a.send('draft in a', .3); b.send('draft in b', .3)
+        a.send('draft in a'); b.send('draft in b')
         a.close(); windows.remove(a)
         b.close(); windows.remove(b)
         wait(lambda: not backends(config), 'backend exit after last window')
@@ -208,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         env.pop('HARBOR_DEMO_FAIL_SEND_INDEX')
         a = Terminal(config_dir=config, extra_env=env); windows.append(a)
         b = Terminal(config_dir=config, extra_env=env); windows.append(b)
-        a.pump(.6); b.pump(.6)
+        a.expect('draft in '); b.expect('draft in ')
         # Slots are taken lowest-free first, so either window may own either slot; each draft
         # must come back in exactly one window.
         for draft in ('draft in a', 'draft in b'):

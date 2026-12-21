@@ -8,14 +8,15 @@ with tempfile.TemporaryDirectory(prefix='harbor-position-') as directory:
     t=Terminal(cols=56,rows=38,config_dir=config)
     try:
         t.picker('Saved Messages');t.expect('Note 35:')
-        t.send(b'\x1b[5~');t.pump(.4)
+        t.send(b'\x1b[5~')
         before=[row.strip() for row in t.screen.display if 'Note ' in row]
         assert before and 'Note 35:' not in '\n'.join(before)
     finally:t.close()
     t=Terminal(cols=56,rows=38,config_dir=config,extra_env={'HARBOR_DEMO_PARTIAL_HISTORY':'1'})
     try:
-        t.expect(before[0]);t.pump(.5)
-        after=[row.strip() for row in t.screen.display if 'Note ' in row]
+        rows=lambda:[row.strip() for row in t.screen.display if 'Note ' in row]
+        t.wait_for(lambda:rows()==before,f'The reading position did not come back: {before}')
+        t.pump(.5);after=rows()  # and it stays when the rest of the history arrives
         assert after==before,(before,after)
         assert 'Saved Messages' in t.text
         t.send(b'\x07');t.expect('Note 35:')

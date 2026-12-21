@@ -330,6 +330,23 @@ TestFrame()
   if (path)
     std::ofstream(path, std::ios::app) << "frame\n";
 }
+// Offline marks: with HARBOR_TEST_MARKS set, Harbor writes a private sequence to its terminal around each frame
+// ("frame", "drawn"), when it has handled its input and drawn the result ("settled"), and each time it has saved its
+// state ("saved"). A check then looks when Harbor is ready, not after a guessed pause. Unset, nothing is written.
+void
+TestMark(const char* mark)
+{
+  static const bool wanted = getenv("HARBOR_TEST_MARKS") != nullptr;
+  if (!wanted)
+    return;
+  printf("\033]7770;%s\a", mark);
+  fflush(stdout);
+}
+struct TestFrameMarks
+{
+  TestFrameMarks() { TestMark("frame"); }
+  ~TestFrameMarks() { TestMark("drawn"); }
+};
 bool
 File(const std::string& p)
 {
@@ -863,7 +880,7 @@ Harbor::Run()
     Timeouts(now);
     if (now - lastSave > 2000)
     {
-      SaveState();
+      if (SaveState()) TestMark("saved");
       lastSave = now;
     }
     if (m_StatusUntil && now > m_StatusUntil)
@@ -2259,6 +2276,7 @@ Harbor::DrawDraftImages(Conversation& c, int y)
 void
 Harbor::Draw()
 {
+  const TestFrameMarks marks;
   m_Media->BeginFrame();
   getmaxyx(stdscr, m_H, m_W);
   const int stripHeight = m_DeskStrip.Enabled() ? 4 : 0;
@@ -6320,8 +6338,15 @@ Harbor::ReadInput()
     m_ComposerFollowCursor = true;
     clearok(stdscr, TRUE);
     m_Dirty = true;
+    m_InputUnsettled = true;
   }
   auto event = HarborInputPoll(20);
+  if (event.kind == 0 && event.action == 0)
+  {
+    if (m_InputUnsettled && !m_Dirty) { m_InputUnsettled = false; TestMark("settled"); }
+  }
+  else if (event.kind != 6) // a colour report answers Harbor's own question
+    m_InputUnsettled = true;
   if (event.kind <= 0 || event.kind > 5)
   {
     Dispatch(event);

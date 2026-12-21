@@ -73,6 +73,12 @@ def theme_reply(match):
     rgb = '/'.join(c[i:i + 2] * 2 for i in (0, 2, 4))
     return f'\x1b]{match[1].decode()};rgb:{rgb}\x1b\\'.encode()
 
+# Harbor's marks (HARBOR_TEST_MARKS): a frame begins and ends, its input is handled and drawn, its state is saved. PART
+# is one cut off by the end of a read. READER says whether Harbor or a program it runs is reading the terminal.
+MARK = re.compile(rb'\x1b\]7770;(frame|drawn|settled|saved)\x07')
+PART = re.compile(rb'\x1b(?:\](?:7(?:7(?:7(?:0(?:;[a-z]*)?)?)?)?)?)?\Z')
+READER = re.compile(rb'\x1b\[\?(?:1002[hl]|1049l)')
+
 class HarborStream(pyte.ByteStream):
     csi = dict(pyte.ByteStream.csi, S='scroll_up', T='scroll_down')
     events = pyte.ByteStream.events | {'scroll_up', 'scroll_down'}
@@ -93,6 +99,8 @@ class Terminal:
         self.raw = bytearray()
         self.answered = 0
         self.vt_pending = b''
+        self.marks, self.part = dict.fromkeys([b'frame', b'drawn', b'settled', b'saved'], 0), b''  # marks seen, and the start of a cut-off one
+        self.reading = self.closed = False
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
         self.ended, alive = os.pipe()  # the window and the backend it starts inherit `alive`
@@ -104,7 +112,7 @@ class Terminal:
             for i in range(3): os.dup2(slave, i)
             os.close(self.master)
             os.environ.update(TERM='xterm-256color', LANG='en_US.UTF-8',
-                HARBOR_DEMO_FIXTURES=str(ROOT/'tests/harbor/fixtures'), HARBOR_REDUCED_MOTION='1', HARBOR_GRAPHICS='blocks', HARBOR_TEST_MUTE='1')
+                HARBOR_DEMO_FIXTURES=str(ROOT/'tests/harbor/fixtures'), HARBOR_REDUCED_MOTION='1', HARBOR_GRAPHICS='blocks', HARBOR_TEST_MUTE='1', HARBOR_TEST_MARKS='1')
             os.environ.update(extra_env or {})
             exe = Path(executable or os.environ.get('HARBOR_EXECUTABLE', ROOT/'build-harbor/bin/harbor'))
             os.execv(str(exe), [str(exe), '--demo', '-d', self.config] + list(args or []))
@@ -135,13 +143,22 @@ class Terminal:
     @property
     def text(self): return '\n'.join(self.screen.display)
     def pump(self, duration=.15):
+        # Never stop inside a frame: a check that looks then sees half of the old screen and half of the new.
         deadline=time.monotonic()+duration
-        while time.monotonic()<deadline:
+        while (now:=time.monotonic())<deadline or (self.marks[b'frame']>self.marks[b'drawn'] and now<deadline+LIMIT):
             if select.select([self.master], [], [], .02)[0]:
                 try: data=os.read(self.master, 262144)
-                except OSError: break
-                if not data: break
+                except OSError: data=b''
+                if not data: self.closed=True;break
+                # Harbor's marks are counted and taken out, so no check sees them.
+                data=self.part+data
+                for mark in MARK.finditer(data): self.marks[mark[1]]+=1
+                data=MARK.sub(b'',data)
+                part=PART.search(data);self.part=part[0] if part else b''
+                data=data[:len(data)-len(self.part)]
+                seen=len(self.raw)
                 self.raw.extend(data)
+                for change in READER.finditer(self.raw,max(0,seen-8)): self.reading=change[0].endswith(b'h')
                 for query in QUERY.finditer(self.raw, self.answered):
                     os.write(self.master, theme_reply(query))
                     self.answered = query.end()
@@ -163,31 +180,32 @@ class Terminal:
                     self.vt_pending=self.vt_pending[apc_end+2:]
         return self.text
     def send(self, data, wait=None, paints=.15):
-        """Write input, then wait for Harbor to repaint in answer and finish that frame.
+        """Write input, then wait until Harbor has handled it and drawn the frame.
 
-        The wait ends at the first output after the write plus one 20 ms poll with no more
-        output (Harbor draws at most once per 16 ms). Input that may draw nothing (a delete
-        on an empty draft, a click on the caret's own cell) gives up waiting for output after
-        `paints` seconds without failing. paints=True is for input that must draw: it fails
-        after LIMIT seconds naming the input. An explicit `wait` is a fixed pause for a caller that
-        needs one; none remain except where the effect is not a repaint.
+        Harbor says so itself, with its settled mark. While a program Harbor runs has the terminal there is no mark:
+        the wait then ends at the first output, or after `paints` seconds without any. What another process does
+        with the input (a delivered message, a clipboard, an opened file) needs its own wait. An explicit `wait` is
+        a fixed pause instead, for input that Harbor cannot act on yet, such as part of a sequence.
         """
-        before = len(self.raw)
         os.write(self.master, data.encode() if isinstance(data, str) else data)
         if wait is not None:
             return self.pump(wait)
-        deadline = time.monotonic() + (LIMIT if paints is True else paints)
-        while len(self.raw) == before:
-            if time.monotonic() >= deadline:
-                if paints is not True:
-                    break
-                raise AssertionError((f'waited {LIMIT} s for Harbor to repaint after input {data!r}; nothing was drawn', self.text))
+        return self.handled(f'input {data!r}', paints)
+
+    def handled(self, what, paints=.15):
+        before, settled = len(self.raw), self.marks[b'settled']
+        deadline = time.monotonic() + LIMIT
+        while self.reading and not self.closed and self.marks[b'settled'] == settled:
+            assert time.monotonic() < deadline, (f'waited {LIMIT} s for Harbor to handle {what}', self.text)
             self.pump(.01)
-        while True:
+        deadline = time.monotonic() + paints
+        while self.marks[b'settled'] == settled and len(self.raw) == before and not self.closed and time.monotonic() < deadline:
+            self.pump(.01)
+        while not self.closed:
             seen = len(self.raw)
             self.pump(.02)
-            if len(self.raw) == seen:
-                return self.text
+            if len(self.raw) == seen: break
+        return self.text
     def expect(self, text, timeout=LIMIT):
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
@@ -198,6 +216,9 @@ class Terminal:
         end=time.monotonic()+timeout
         while not predicate() and time.monotonic()<end: self.pump(.02)
         assert predicate(), f'{label}\n{self.text}'
+    def pictures(self):
+        # A picture draws when its thumbnail is ready, also in a history that is otherwise at rest.
+        self.wait_for(lambda:'Loading preview' not in self.text,'A picture never loaded')
     def expect_copy(self, read, expected, notice='Copied'):
         # The notice of an earlier copy can still be on screen, so the clipboard itself says when this one is done.
         end=time.monotonic()+LIMIT
@@ -224,8 +245,8 @@ class Terminal:
         self.expect(text)
         y=next(i for i,line in enumerate(self.screen.display) if text in line)
         x=self.screen.display[y].index(text)+1
-        self.send(f'\x1b[<{button};{x+1};{y+1}M',wait=.06)
-        self.send(f'\x1b[<{button};{x+1};{y+1}m',wait=.1)
+        self.send(f'\x1b[<{button};{x+1};{y+1}M')
+        self.send(f'\x1b[<{button};{x+1};{y+1}m')
     def message_tool(self, message, tool):
         self.click_text(message, button=2)
         self.expect('Message actions')
@@ -250,10 +271,19 @@ class Terminal:
         cells=[[{k:getattr(self.screen.buffer[y][x], k) for k in ('data','fg','bg','bold','reverse')} for x in range(self.cols)] for y in range(self.rows)]
         out.with_suffix('.json').write_text(json.dumps(cells))
     def resize(self, cols, rows):
+        changed=(cols,rows)!=(self.cols,self.rows)
         self.cols,self.rows=cols,rows
         self.screen.resize(rows,cols)
         fcntl.ioctl(self.master,termios.TIOCSWINSZ,struct.pack('HHHH',rows,cols,0,0))
-        os.kill(self.pid,signal.SIGWINCH);self.pump(.25)
+        os.kill(self.pid,signal.SIGWINCH)
+        if changed: self.handled(f'a resize to {cols}x{rows}')
+    def saved(self):
+        # Harbor saves every 2 s and marks each save, also one that changes nothing. The next one covers all input so far.
+        saved=self.marks[b'saved']
+        self.wait_for(lambda:self.marks[b'saved']>saved,'Harbor never saved its state')
+    def saved_state(self):
+        self.saved()
+        return (Path(self.config)/'harbor-state').read_text()
     def close(self):
         try:self.send(b'\x11',.1)
         except OSError:pass
@@ -326,8 +356,8 @@ if __name__=='__main__':
         t.send(b'\x1b[107;5u');t.expect('Find a conversation');t.send(b'\x1b');check('Enhanced Ctrl+K finds chats')
         t.send(b'\x1b[107;3u');t.expect('Find a conversation');t.send(b'\x1b');check('Enhanced Option+K finds chats')
         t.send(b'\x15');t.send('Persistent draft')
-        t.picker('Saved Messages');t.send(b'\x1b[5~');t.pump(.2);saved_screen=t.screen.display[6:15]
-        t.picker('Studio');t.picker('Saved Messages');assert t.screen.display[6:15]==saved_screen;check('Reading position survives switching')
+        t.picker('Saved Messages');t.expect('Note 35:');t.send(b'\x1b[5~');saved_screen=t.screen.display[6:15]
+        t.picker('Studio');t.picker('Saved Messages');t.wait_for(lambda:t.screen.display[6:15]==saved_screen,'The reading position changed');check('Reading position survives switching')
         t.picker('Marina');t.expect('Persistent draft');t.send(b'\x15')
         # Use the real mouse-reporting path to select the voice message.
         t.send(b'\x1b[5~');t.message_tool('Voice · voice.wav','Open / play attachment');t.expect('playing');check('Mouse actions start native voice playback')
@@ -407,7 +437,7 @@ if __name__=='__main__':
     finally:t.close()
     t=Terminal(extra_env={'HARBOR_GRAPHICS':'kitty'})
     try:
-      t.picker('Marina');t.pump(1.2)
+      t.picker('Marina');t.wait_for(lambda:re.search(rb'\x1b_G[^;]*a=p',t.raw),'No picture was placed')
       transfers={};active=None;payload=[];decoded=0
       for match in re.finditer(rb'\x1b_G(.*?)\x1b\\',bytes(t.raw),re.S):
         control,_,chunk=match[1].partition(b';')

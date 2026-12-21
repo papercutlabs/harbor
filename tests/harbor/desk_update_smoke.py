@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
-from native_smoke import Terminal, ROOT
+from native_smoke import LIMIT, Terminal, ROOT
 
 with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as directory:
     work = Path(directory)
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
         temp.chmod(0o600)
         temp.replace(request)
     def saved(t):
-        t.pump(2.2)
+        t.saved()
         return stable.read_text()
     def active(state):
         line = next(line for line in state.splitlines() if line.startswith('active '))
@@ -61,15 +61,16 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
         assert request.read_text() == wanted, request.read_text()
         a = Terminal(config_dir=config, extra_env=opted); windows.append(a)
         a.expect('migration draft still drafting'); assert a.screen.title == 'Studio', a.text
-        a.send(b'\x15'); a.send(b'\x07')  # empty draft and explicit latest; these are real input
-        last_input_at = time.monotonic()
+        a.send(b'\x15')
+        last_input_at = time.monotonic()  # before the last key, so the idle time below is never measured short
+        a.send(b'\x07')  # empty draft and explicit latest; these are real input
         b = Terminal(config_dir=config, extra_env=env); windows.append(b)
         b.picker('Marina'); b.send('independent sibling draft')
         write_request('pcl.desk.update.v1\t1\t' + revision + '\n')
         a.pump(.4); assert request.read_text().startswith('pcl.desk.update.v1\t1\t')
         write_request()
         # This is the real public interval, not a shortened fixture clock. No input is sent to a.
-        end = last_input_at + 128
+        end = last_input_at + 120 + LIMIT
         while time.monotonic() < end:
             a.pump(.1); b.pump(.02)
             pid, status = os.waitpid(a.pid, os.WNOHANG)
@@ -79,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
                 break
         assert reaped, 'safe native UI did not exit after the production idle interval'
         elapsed = time.monotonic() - last_input_at
-        assert elapsed >= 119.8, elapsed
+        assert elapsed >= 119.9, elapsed  # the two processes' clocks may drift by a few ms
         assert request.read_text() == ack, request.read_text()
         persisted = stable.read_text()
         assert active(persisted).endswith('\tstudio'), persisted
@@ -87,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
         os.close(a.master); windows.remove(a); a = None
         # Occupy the freed numeric slot before reopening the same surface. Its stable state wins.
         c = Terminal(config_dir=config, extra_env=env); windows.append(c)
-        c.picker('Saved Messages'); c.send('different numeric slot state'); c.pump(2.2)
+        c.picker('Saved Messages'); c.send('different numeric slot state'); c.saved()
         resumed = Terminal(config_dir=config, extra_env=opted); windows.append(resumed)
         resumed.expect('Studio')
         assert resumed.screen.title == 'Studio', resumed.text

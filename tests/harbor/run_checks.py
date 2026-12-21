@@ -41,6 +41,10 @@ env = dict(os.environ, HARBOR_EXECUTABLE=str(build / "bin/harbor"),
            HARBOR_TRACE_PROBE=str(build / "bin/harbor-trace-probe"))
 
 
+# Seconds before a lane is stopped as hung. It only bounds a failure: desk alone, which waits out Harbor's real
+# two-minute idle time, took 199 s on a loaded host (PCL-2124).
+LANE_LIMIT = 600
+
 def describe(path):
     if not path.exists():
         return f"BINARY {path} missing"
@@ -86,7 +90,7 @@ for name in lanes:
         for script in scripts[:-1]:
             argv = [python, script]
             print("RUN", name, repr(argv), flush=True)
-            result = subprocess.run(argv, cwd=cwd, env=env, timeout=240)
+            result = subprocess.run(argv, cwd=cwd, env=env, timeout=LANE_LIMIT)
             if result.returncode:
                 sys.exit(result.returncode)
         argv = [python, scripts[-1]]
@@ -94,9 +98,9 @@ for name in lanes:
     if name == "media":
         with tempfile.TemporaryDirectory(prefix="harbor-media-check-") as directory:
             result = subprocess.run(argv + [directory, str(root / "tests/harbor/fixtures")],
-                                    cwd=cwd, env=dict(env, HARBOR_TEST_MUTE="1"), timeout=240)
+                                    cwd=cwd, env=dict(env, HARBOR_TEST_MUTE="1"), timeout=LANE_LIMIT)
     else:
-        result = subprocess.run(argv, cwd=cwd, env=env, timeout=240)
+        result = subprocess.run(argv, cwd=cwd, env=env, timeout=LANE_LIMIT)
     if result.returncode:
         sys.exit(result.returncode)
     print("PASS", name, flush=True)

@@ -38,10 +38,10 @@ try:
     t.send(b'\x1b'); t.send(b'\r'); t.expect('Message actions')
     t.send(b'\x1b')
     # Preserve older history while switching, including after rich rendering.
-    t.picker('Saved Messages'); t.send(b'\x1b[5~')
+    t.picker('Saved Messages'); t.expect('Note 35:'); t.send(b'\x1b[5~')
     previous = t.screen.display[6:15]
     t.picker('Kleya'); t.picker('Saved Messages')
-    assert t.screen.display[6:15] == previous
+    t.wait_for(lambda: t.screen.display[6:15] == previous, 'The reading position changed')
     print('PASS bottom anchored on chat switch/resize; native formatting colors and wrapping; saved reading position')
 finally:
     t.close()

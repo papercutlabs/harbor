@@ -19,8 +19,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-command-keys-') as directory:
         return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
     def state(t):
-        t.pump(2.2)  # production persistence interval; compare the real stored draft and reading state
-        return (Path(t.config) / 'harbor-state').read_text()
+        return t.saved_state()  # compare the real stored draft and reading state
 
     t = Terminal(cols=72, rows=38, extra_env={'HARBOR_DESK_COMMANDS': str(commands)})
     try:

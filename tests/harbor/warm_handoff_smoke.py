@@ -40,8 +40,7 @@ while True:
     commands.write_text('\n'.join('\t'.join([label,'Warm view',sys.executable,str(child),'desk','--view',view]) for label,view in [('Everything','everything'),('Quota','quota'),('Focus status','focus-status'),('Malformed','help'),('Death','now')])+'\n')
     t=Terminal(cols=72,rows=38,extra_env={'HARBOR_DESK_COMMANDS':str(commands),'HARBOR_DESK_WARM':'1','CALLS':str(calls)})
     def state():
-        t.pump(2.2)
-        return (Path(t.config)/'harbor-state').read_text()
+        return t.saved_state()
     def enter(label):
         t.send(b'\x0f');t.expect(label);t.click_text(label)
     try:

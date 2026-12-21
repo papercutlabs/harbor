@@ -47,7 +47,7 @@ def visible(t, text, body=False):
         return
     for _ in range(40):
         before = t.text
-        t.send(b'\x1b[5~', wait=.2)
+        t.send(b'\x1b[5~')
         if shown():
             return
         if t.text == before:
@@ -147,7 +147,7 @@ t = Terminal(cols=56, rows=60, extra_env=env())
 try:
     open_rich(t)
     tools(t, 'Read the plan', 'Open a link…'); t.expect('Open a link')
-    t.expect('https://example.com/plans/PCL-1312?view=full'); t.send(b'\r'); t.pump(.5)
+    t.expect('https://example.com/plans/PCL-1312?view=full'); t.send(b'\r'); t.wait_for(lambda: read(opened), 'The link never opened')
     assert read(opened) == 'https://example.com/plans/PCL-1312?view=full\n', read(opened)
     tools(t, 'The code word', 'Reveal spoiler'); t.expect('The code word is harbor-42, keep it.')
     visible(t, 'Got it, I will keep'); assert '│ Doug: The code word is harbor' not in t.text, t.text  # excerpt stays concealed
@@ -202,8 +202,10 @@ finally: t.close()
 t = Terminal(cols=56, rows=40, config_dir=state, extra_env=env())
 try:
     t.expect('Doug formatting'); t.expect('Replying to the original plan.')
-    t.pump(1); body = 'Original plan: keep drafts unique and offline.'
-    assert [row.rstrip() for row in t.screen.display[7:-6]] == before_visit, (before_visit, t.text)
+    resumed = lambda: [row.rstrip() for row in t.screen.display[7:-6]]; body = 'Original plan: keep drafts unique and offline.'
+    t.wait_for(lambda: resumed() == before_visit, f'The reading position did not come back: {before_visit}')
+    t.pump(1)  # and it stays when the rest of the history arrives
+    assert resumed() == before_visit, (before_visit, t.text)
     assert not any(body in l and not l[:l.find(body)].rstrip().endswith('│') for l in t.screen.display), t.text
     print('PASS restart after quitting during a visit resumes the pre-visit reading position')
 finally: t.close()

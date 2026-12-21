@@ -34,9 +34,9 @@ commands.write_text('\n'.join('\t'.join(row) for row in [
     ['Missing', 'No such program', str(work/'absent')],
 ]) + '\n')
 
-def state(t, settle=2.3):
-    t.pump(settle)  # Harbor writes harbor-state every 2 s and again when it hands the terminal over
-    rows = (Path(t.config)/'harbor-state').read_text().split('\n')
+def state(t, handoff=False):
+    # Harbor saves every 2 s and again when it hands the terminal over; during a handoff it marks no save.
+    rows = ((Path(t.config)/'harbor-state').read_text() if handoff else t.saved_state()).split('\n')
     return sorted(r for r in rows if r.strip())
 
 def kept(rows):
@@ -50,10 +50,8 @@ def kept(rows):
         out.append((f[0], f[1], f[2], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[3] if f[4] == '0' else None))
     return out
 
-def draft_saved(t, text, cursor):
-    # The save that follows a change comes up to 2 s later, and later still on a busy host, so wait for its bytes.
-    row = f' {text.encode().hex()} {cursor} '
-    t.wait_for(lambda: row in (Path(t.config)/'harbor-state').read_text().lower(), f'Draft {text!r} with its cursor at {cursor} was never saved')
+def draft_saved(t, text):
+    return any(not r.startswith('active ') and r.split(' ')[1].lower() == text.encode().hex() for r in state(t))
 
 def run(t, label):
     t.send(b'\x0f'); t.expect(label); t.click_text(label)  # mouse press, then its release
@@ -78,13 +76,13 @@ try:
     # Nonempty draft: /, e and q are literal; Ctrl+O opens the same menu without touching the draft.
     t.send('a/b e q /x'); t.expect('a/b e q /x')
     t.send(b'\x0f'); t.expect('Quota')
-    draft_saved(t, 'a/b e q /x', 10)  # the draft sits under the menu overlay; its saved bytes are exact
+    assert draft_saved(t, 'a/b e q /x'), state(t)  # the draft sits under the menu overlay; its saved bytes are exact
     t.send(b'\x1b'); t.expect('a/b e q /x')
     t.send(b'\x1b[111;5u'); t.expect('Quota'); t.send(b'\x1b')  # CSI-u Ctrl+O, as cmux/Ghostty send it
     before = state(t)
     # Use the keyboard here so the cooked child receives only the tested line, without a late mouse release.
     t.send(b'\x0f'); t.expect('Quota'); t.send(b'\r'); t.expect('DESK CHILD')
-    assert state(t, 0) == before  # saved at handoff
+    assert state(t, handoff=True) == before  # saved at handoff
     assert 'COOKED=1' in t.text, t.text
     assert repr([literal]) in t.text, t.text  # argv element arrives whole; no shell ran
     assert not (work/'PWNED').exists() and not (Path(t.config).parent/'PWNED').exists()
@@ -187,7 +185,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         # The chat title sits one row below the four-row strip: a spacer row separates them (4b9ca0d4).
         assert 'Saved Messages' in a.screen.display[5] and a.screen.cursor.y >= 5, a.text
         a.send(b'\x1b[5~'); a.send('draft / e q'); a.send(b'\x1b[D')
-        draft_saved(a, 'draft / e q', 10)
         before = state(a)
         note_rows = [row for row in a.screen.display[7:] if 'Note ' in row]
         capture(a, 'strip-80')

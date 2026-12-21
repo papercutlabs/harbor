@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix='hc-',dir='/tmp') as directory:
         first=Terminal(cols=110,config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='DESK-LEFT'));windows.append(first)
         second=Terminal(cols=110,config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='OTHER-WINDOW'));windows.append(second)
         first.picker('Agent');first.send('Agent private draft')
-        second.picker('Saved Messages');second.send('Other window draft');before=second.text
+        second.picker('Saved Messages');second.expect('Note 35:');second.send('Other window draft');before=second.text
         assert request()[0]==0
         first.expect('Routed group > Doug');first.send('Doug private draft')
         assert second.text==before,'another UI changed'

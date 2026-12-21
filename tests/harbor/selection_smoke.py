@@ -17,11 +17,11 @@ def point(t,text):
 
 def drag(t,a,b):
     x,y=a; xx,yy=b
-    t.send(f'\x1b[<0;{x+1};{y+1}M',wait=.05)
+    t.send(f'\x1b[<0;{x+1};{y+1}M')
     assert 'Message actions' not in t.text
-    t.send(f'\x1b[<32;{xx+1};{yy+1}M',wait=.1)
+    t.send(f'\x1b[<32;{xx+1};{yy+1}M')
     assert 'Message actions' not in t.text
-    t.send(f'\x1b[<0;{xx+1};{yy+1}m',wait=.4)
+    t.send(f'\x1b[<0;{xx+1};{yy+1}m')
     t.expect('Copied selection')
     assert 'Message actions' not in t.text
 

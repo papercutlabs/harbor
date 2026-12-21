@@ -93,8 +93,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-chrome-') as directory:
     try:
         t.picker('Marina'); t.send('desk draft')
         t.send(b'\x1b/'); t.expect('Quota'); t.send('q'); t.expect('CHILD'); assert t.screen.title == 'Desk'
-        t.send(b'\r'); t.expect_gone('CHILD'); t.pump(.4); t.expect('desk draft')
-        assert t.screen.title == 'Marina', t.screen.title
+        t.send(b'\r'); t.expect_gone('CHILD'); t.expect('desk draft')
+        t.wait_for(lambda: t.screen.title == 'Marina', 'The title did not follow the return from Desk')
         print('PASS returning from Desk restores the current chat title and draft')
     finally:
         t.close()
@@ -111,9 +111,7 @@ for cols, rows, use_click in [(56, 38, False), (110, 40, True), (26, 30, False)]
         else:
             t.picker('Marina')
         t.send('kept draft'); t.send(b'\x1b[5~')
-        # The bottom timestamp uses an extra row; at 26 columns the image is above this viewport.
-        if cols >= 30:
-            t.expect('▀')  # settle the visible image before comparing reading positions
+        t.pictures()  # settle the visible images before comparing reading positions
         before_prompt = prompt_row(t)
         main_x = 25 if cols >= 100 else 0
         history = [line[main_x:] for line in t.screen.display[:before_prompt - 2]]
@@ -164,8 +162,8 @@ for use_click in (False, True):
         else: t.send(b'\x07')
         t.expect('Preview attachments'); t.expect('new-shelf.md'); t.expect('kept attachment caption')
         assert '↓ 3 new' not in t.text and 'Sending attachments' not in t.text and 'Sent' not in t.text
-        t.click_text('Send 1 attachment'); t.delivered('kept attachment caption')
-        assert 'Preview attachments' not in t.text, t.text
+        # The dialog shows the caption too, so it must close before the caption counts as delivered.
+        t.click_text('Send 1 attachment'); t.expect_gone('Preview attachments'); t.delivered('kept attachment caption')
         print(f'PASS {"click" if use_click else "Ctrl+G"} keeps pending attachment, caption and confirmation; '
               'the attachment sends only after explicit Send')
     finally:
@@ -190,7 +188,7 @@ for context, use_click in [('reply', False), ('edit', True)]:
         t.send('context head'); t.send(b'\x1b[13;2u'); t.send('context tail')
         for _ in range(4): t.send(b'\x1b[D')
         t.send(b'\x1b[5~')
-        t.expect('▀')
+        t.pictures()
         before = prompt_row(t)
         history = t.screen.display[:before - 3]
         release()

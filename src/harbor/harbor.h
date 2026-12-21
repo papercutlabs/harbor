@@ -224,6 +224,7 @@ private:
   std::map<std::string, std::wstring> m_CopyTexts;
   std::map<std::string, std::vector<bool>> m_CopyDecor;
   bool m_MouseDown = false, m_MouseDragging = false, m_HasSelection = false;
+  bool m_InputUnsettled = false; // input or a resize was read and no settled mark followed it yet
   int64_t m_MouseActivityAt = 0;
   int m_SelectionX = 0, m_SelectionY = 0, m_SelectionEndX = 0, m_SelectionEndY = 0;
   bool CellSelected(const CopyCell&) const;
