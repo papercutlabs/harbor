@@ -89,12 +89,11 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         assert denied['diagnostic'] in result.stderr
     finally: inaccessible.chmod(0o700)
 
-    # The actual Attach path reaches fork + failed exec, retaining the original OS reason.
+    # The actual Attach path reaches a failed launch of the backend, retaining the original OS reason.
     failed = root/'failed'; failed.mkdir()
     result = subprocess.run([str(probe), 'spawn', str(failed)], env=env, capture_output=True, timeout=8)
     assert result.returncode == 0, result
     assert int(events('backend.exec.failed')[-1]['errno']) == errno.ENOENT
-    assert events('handshake.failed')[-1]['cause'] == 'frame_or_eof'
 
     windows = []
     try:

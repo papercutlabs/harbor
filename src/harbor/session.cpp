@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <poll.h>
+#include <spawn.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -21,6 +22,8 @@
 #include <termios.h>
 #include <streambuf>
 #include <unistd.h>
+
+extern char** environ;
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0 // macOS: SO_NOSIGPIPE is set on each socket instead
@@ -514,37 +517,33 @@ Attach(const std::string& p_AppDir, const std::string& p_Self, const std::vector
       close(lockFd);
       return out;
     }
-    pid_t pid = fork();
-    if (pid == 0)
-    {
-      close(pair[0]);
-      close(lockFd);
-      setsid();
-      int null = open("/dev/null", O_RDWR);
-      if (null >= 0)
-      {
-        dup2(null, 0);
-        dup2(null, 1);
-        dup2(null, 2);
-        if (null > 2)
-          close(null);
-      }
-      std::vector<std::string> args = { p_Self, BackendArg, std::to_string(pair[1]) };
-      args.insert(args.end(), p_BackendArgs.begin(), p_BackendArgs.end());
-      std::vector<char*> argv;
-      for (auto& a : args)
-        argv.push_back(const_cast<char*>(a.c_str()));
-      argv.push_back(nullptr);
-      execv(p_Self.c_str(), argv.data());
-      HarborTrace::Os("backend.exec.failed", errno);
-      _exit(127);
-    }
-    const int forkError = errno;
+    // Spawned, never forked. A fork runs the system libraries' handlers in the child, and one landing while Go's
+    // start-up thread was setting up such a library aborted the child, so the window opened to "Harbor's session
+    // ended before it started." (PCL-2124).
+    std::vector<std::string> args = { p_Self, BackendArg, std::to_string(pair[1]) };
+    args.insert(args.end(), p_BackendArgs.begin(), p_BackendArgs.end());
+    std::vector<char*> argv;
+    for (auto& a : args)
+      argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addclose(&actions, pair[0]);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDWR, 0);
+    posix_spawn_file_actions_adddup2(&actions, 0, 1);
+    posix_spawn_file_actions_adddup2(&actions, 0, 2);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    pid_t pid = -1;
+    const int error = posix_spawn(&pid, p_Self.c_str(), &actions, &attr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
     close(pair[1]);
-    if (pid < 0)
+    if (error != 0)
     {
-      HarborTrace::Os("backend.fork.failed", forkError);
-      out.error = std::string("Could not start Harbor's session: ") + strerror(forkError);
+      HarborTrace::Os("backend.exec.failed", error);
+      out.error = std::string("Could not start Harbor's session: ") + strerror(error);
       close(pair[0]);
       close(lockFd);
       return out;
