@@ -112,15 +112,15 @@ for cols in (56, 110):
         visible(t, 'news'); t.expect('o\u0336l\u0336d\u0336')  # strike as a combining stroke overlay
         t.snapshot(f'harbor-rich-{cols}')
         actions(t, 'It should end with Done'); t.expect('Copy code'); t.snapshot(f'harbor-rich-actions-{cols}')
-        t.click_text('Copy code'); t.expect('Copied code')
-        assert read(clip) == 'sh ~/Downloads/create-hive-next-repos.sh', read(clip)
-        actions(t, 'It should end with Done'); t.click_text('Copy text'); t.expect('Copied')
-        assert read(clip) == ("It's in your Downloads now:\n\nsh ~/Downloads/create-hive-next-repos.sh\n\n"
-                              "It should end with Done. Paste me the output."), read(clip)
-        actions(t, 'Two steps'); t.click_text('Copy code…'); t.expect('2 lines'); t.send(b'\r'); t.expect('Copied code')
-        assert read(clip) == 'cd ~/src\n\tmake **all** _x_\n', repr(read(clip))
-        actions(t, 'Two steps'); t.click_text('Copy code…'); t.send(b'\x1b[B'); t.send(b'\r'); t.expect('Copied code')
-        assert read(clip) == "printf '%s\\n' \"done\"", repr(read(clip))
+        t.click_text('Copy code')
+        t.expect_copy(lambda: read(clip), 'sh ~/Downloads/create-hive-next-repos.sh', 'Copied code')
+        actions(t, 'It should end with Done'); t.click_text('Copy text')
+        t.expect_copy(lambda: read(clip), "It's in your Downloads now:\n\nsh ~/Downloads/create-hive-next-repos.sh\n\n"
+                                          "It should end with Done. Paste me the output.")
+        actions(t, 'Two steps'); t.click_text('Copy code…'); t.expect('2 lines'); t.send(b'\r')
+        t.expect_copy(lambda: read(clip), 'cd ~/src\n\tmake **all** _x_\n', 'Copied code')
+        actions(t, 'Two steps'); t.click_text('Copy code…'); t.send(b'\x1b[B'); t.send(b'\r')
+        t.expect_copy(lambda: read(clip), "printf '%s\\n' \"done\"", 'Copied code')
         # a drag across the command copies its text, without icon or wrapping
         visible(t, 'sh ~/Downloads/create-hive-next-repos.sh'); start = cell(t, 'sh ~/Downloads'); end = cell(t, 'repos.sh')
         drag(t, start, (end[0] + 7, end[1]))

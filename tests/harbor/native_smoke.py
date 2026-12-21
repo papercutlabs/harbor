@@ -188,6 +188,12 @@ class Terminal:
         end=time.monotonic()+timeout
         while not predicate() and time.monotonic()<end: self.pump(.02)
         assert predicate(), f'{label}\n{self.text}'
+    def expect_copy(self, read, expected, notice='Copied'):
+        # The notice of an earlier copy can still be on screen, so the clipboard itself says when this one is done.
+        end=time.monotonic()+15
+        while (held:=read())!=expected and time.monotonic()<end: self.pump(.02)
+        assert held==expected, f'Clipboard holds {held!r}, not {expected!r}:\n{self.text}'
+        self.expect(notice)
     def expect_gone(self, text, timeout=3):
         # A command's screen gives way to Harbor's own on return; nothing announces it.
         end=time.monotonic()+timeout

@@ -33,12 +33,12 @@ try:
     t.picker('Studio')
     x,y=point(t,'new layout')
     drag(t,(x,y),(x+len('new layout')-1,y))
-    assert clipboard()=='new layout',repr(clipboard())
+    t.expect_copy(clipboard,'new layout')
     drag(t,(x+len('new layout')-1,y),(x,y))
-    assert clipboard()=='new layout'
+    t.expect_copy(clipboard,'new layout')
     t.send('draft retained')
     x,y=point(t,'new layout');drag(t,(x,y),(x+2,y))
-    assert clipboard()=='new'
+    t.expect_copy(clipboard,'new')
     assert 'draft retained' in t.text
     t.send(b'\x1b')
     assert 'MESSAGES' not in t.text
@@ -49,20 +49,20 @@ try:
     a=point(t,'Select this phrase')
     x,y=point(t,'separate.')
     drag(t,a,(x+len('separate.')-1,y))
-    assert clipboard()==source.replace('*',''),repr(clipboard())
+    t.expect_copy(clipboard,source.replace('*',''))
     t.snapshot('harbor-drag-copy-50')
     t.send('你好 café e\u0301 🙂 final');t.send(b'\r');t.expect('final')
     y=next(y for y,row in enumerate(t.screen.display) if '你好' in row)
     x=next(x for x in range(t.cols) if t.screen.buffer[y][x].data=='你')
     drag(t,(x+1,y),(x+3,y))
-    assert clipboard()=='你好',repr(clipboard())
+    t.expect_copy(clipboard,'你好')
     x=max(x for x in range(t.cols) if t.screen.buffer[y][x].data in ('e\u0301','é'))
     drag(t,(x,y),(x+1,y))
-    assert clipboard()=='e\u0301 ',repr(clipboard())
+    t.expect_copy(clipboard,'e\u0301 ')
     a=point(t,'Select this phrase')
     x,y=point(t,'final')
     drag(t,a,(x+len('final')-1,y))
-    assert clipboard()==source.replace('*','')+'\n\n你好 café e\u0301 🙂 final',repr(clipboard())
+    t.expect_copy(clipboard,source.replace('*','')+'\n\n你好 café e\u0301 🙂 final')
     # Exact TDLib getMarkdownText shape: the closing fence follows the command directly.
     command='sh ~/Downloads/create-hive-next-repos.sh'
     block="It's in your Downloads now:\n\n```shell\n"+command+"```\n\nIt should end with Done."
@@ -74,9 +74,8 @@ try:
     bx,by=point(t,"It's in your");before=t.screen.buffer[by][bx]
     assert code.fg!=prose.fg and prose.fg==before.fg,(code.fg,prose.fg,before.fg)
     drag(t,(x,y),(x+len(command)-1,y))
-    assert clipboard()==command,repr(clipboard())
-    t.click_text('It should end',button=2);t.expect('Message actions');t.click_text('Copy text');t.expect('Copied')
-    assert clipboard()==shown,repr(clipboard())
+    t.expect_copy(clipboard,command)
+    t.click_text('It should end',button=2);t.expect('Message actions');t.click_text('Copy text');t.expect_copy(clipboard,shown)
     t.snapshot('harbor-code-block-copy-50')
     # Left-click does not open actions; right-click does.
     t.send(b'\x1b');t.click_text('final');assert 'Message actions' not in t.text

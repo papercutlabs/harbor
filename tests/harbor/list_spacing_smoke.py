@@ -63,9 +63,9 @@ try:
     # a selection across spacer rows copies only the sender's characters
     ex, ey = point(t, 'Second step')
     drag(t, (x, heading), (ex + len('Second step') - 1, ey))
-    assert clipboard() == copied.split('\n\n')[0], repr(clipboard())
-    t.click_text('Done.', button=2); t.expect('Message actions'); t.click_text('Copy text'); t.expect('Copied')
-    assert clipboard() == copied, repr(clipboard())
+    t.expect_copy(clipboard, copied.split('\n\n')[0], 'Copied selection')
+    t.click_text('Done.', button=2); t.expect('Message actions'); t.click_text('Copy text')
+    t.expect_copy(clipboard, copied)
     # redraws keep the message where it was
     t.send('x'); t.send(b'\x7f')
     assert row(t, 'Steps') == heading and row(t, '2. Second') == second, t.text
