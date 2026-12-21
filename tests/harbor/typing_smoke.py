@@ -19,6 +19,8 @@ def bubble(t):
 
 
 def wait(t, present, seconds=3):
+    # 3 s still tells a bubble cleared by a stop from one cleared by an activity timeout (5.5 s or more). A limit of
+    # half a second failed on a loaded host, where clearing took up to 0.36 s in 60 measured stops (PCL-2124).
     end = time.monotonic() + seconds
     while bubble(t) != present and time.monotonic() < end:
         t.pump(.04)
@@ -133,11 +135,11 @@ for mode, cols in [('stop', 56), ('reply', 110), ('expire', 56), ('coalesced', 5
         if mode == 'reply':
             emit('reply')
             t.expect('The active reply is complete.')
-            wait(t, False, seconds=.5)
+            wait(t, False)
         elif mode == 'disconnect':
             emit('disconnect')
             t.expect('Connection failed')
-            wait(t, False, seconds=.5)
+            wait(t, False)
         elif mode == 'expire':
             # Arm an unrenewed provider action only after animation is observed. The demo
             # emits its real stop after the same 5.5s expiry interval as TDLib.
@@ -145,7 +147,7 @@ for mode, cols in [('stop', 56), ('reply', 110), ('expire', 56), ('coalesced', 5
             wait(t, False, seconds=8)
         else:
             emit('stop')
-            wait(t, False, seconds=.5)
+            wait(t, False)
         if mode != 'reply':
             assert next(y for y, row in enumerate(t.screen.display) if 'Keeping this one' in row) == message_y
         assert before == next(y for y, row in enumerate(t.screen.display) if '›' in row)
@@ -193,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-typing-frames-') as frames_direc
     t.expect('draft during history')
     wait(t, True)
     emit('stop')
-    wait(t, False, seconds=.5)
+    wait(t, False)
     print('PASS history: fixed reading position, latest restores activity, other chat has none, draft survives', flush=True)
 
 with typing_fixture('topic', extra_env={'HARBOR_DEMO_TYPING_CHAT': 'hive#421', 'HARBOR_DEMO_TOPICS': '1'}) as (t, emit):
@@ -209,5 +211,5 @@ with typing_fixture('topic', extra_env={'HARBOR_DEMO_TYPING_CHAT': 'hive#421', '
     wait(t, True)
     capture(t, 'topic-scoped')
     emit('stop')
-    wait(t, False, seconds=.5)
+    wait(t, False)
     print('PASS topic: exact forum topic receives activity, sibling does not', flush=True)
