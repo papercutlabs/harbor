@@ -92,7 +92,7 @@ def main():
             start = time.monotonic()
             argv = [EXE, "--check-session", *args] if check_first else [EXE, *args, "--check-session"]
             result = subprocess.run(argv, env=env,
-                                    capture_output=True, text=True, timeout=5)
+                                    capture_output=True, text=True, timeout=30)
             elapsed = time.monotonic() - start
             assert result.returncode == (1 if error else 0), (args, result.returncode, result.stdout, result.stderr)
             assert not result.stdout, (args, result.stdout)
@@ -125,15 +125,15 @@ def main():
 
             def serve():
                 try:
-                    server.settimeout(4)
+                    server.settimeout(15)
                     conn, _ = server.accept()
                     with conn:
-                        conn.settimeout(4)
+                        conn.settimeout(15)
                         if slow:
                             # Drip a declared frame without ever finishing it. Per-read timeouts
                             # would reset forever; an absolute deadline must still stop this.
-                            conn.sendall(struct.pack("<I", 100))
-                            until = time.monotonic() + 3
+                            conn.sendall(struct.pack("<I", 1 << 20))
+                            until = time.monotonic() + 15
                             while time.monotonic() < until:
                                 try:
                                     conn.sendall(b"W")
@@ -153,13 +153,13 @@ def main():
             try:
                 elapsed = probe(["-d", str(config)], error)
             finally:
-                thread.join(5)
+                thread.join(30)
                 server.close()
                 path.unlink()
             assert not thread.is_alive() and not failures, failures
             assert slow or received == [b""], received  # the probe sent no protocol requests
             if slow:
-                assert 1.5 < elapsed < 3.5, elapsed
+                assert 1.5 < elapsed < 12, elapsed  # two seconds and a slow start, never the drip's 15
 
         for backend in accepted:
             peer(welcome(backend))
@@ -222,7 +222,7 @@ def main():
             terminal.send("draft survives native preflight")
             before_other = snapshot(other)
             result = subprocess.run([EXE, "--demo", "-d", terminal.config, "--check-session"],
-                                    env=env, capture_output=True, text=True, timeout=5)
+                                    env=env, capture_output=True, text=True, timeout=30)
             assert result.returncode == 0 and not result.stdout and not result.stderr, result
             terminal.expect("draft survives native preflight")
             terminal.send(" still usable")

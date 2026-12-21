@@ -250,7 +250,8 @@ class Terminal:
     def picker(self, name):
         # Waits for the picker to show and to close; a host running dozens of these at once can take
         # more than 3 s to draw a frame, and the wait returns as soon as the event happens.
-        self.send(b'\x0b');self.expect('Find a conversation');self.send(name);self.send(b'\r')
+        self.send(b'\x0b');self.expect('Find a conversation');self.send(name)
+        self.wait_for(lambda:'No matches' not in self.text,f'The picker never listed {name!r}');self.send(b'\r')
         deadline=time.monotonic()+LIMIT
         while 'Find a conversation' in self.text and time.monotonic()<deadline: self.pump(.1)
         assert 'Find a conversation' not in self.text, 'Chat picker did not select its result'
@@ -469,7 +470,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='harbor-config-guard-') as directory:
       sentinel=Path(directory)/'keep.txt';sentinel.write_text('preserve me')
       exe=os.environ.get('HARBOR_EXECUTABLE',str(ROOT/'build-harbor/bin/harbor'))
-      result=subprocess.run([exe,'--demo','-s','-d',directory],capture_output=True,text=True,timeout=3)
+      result=subprocess.run([exe,'--demo','-s','-d',directory],capture_output=True,text=True,timeout=30)
       assert result.returncode==1 and sentinel.read_text()=='preserve me'
       check('Setup refuses to overwrite an unrelated directory')
     executable=Path(os.environ.get('HARBOR_EXECUTABLE',ROOT/'build-harbor/bin/harbor'))

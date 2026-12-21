@@ -5,6 +5,7 @@ t = Terminal(cols=50, rows=50)
 try:
     t.picker('Kleya')
     def assert_bottom():
+        t.expect('reach.')
         y = next(y for y,row in enumerate(t.screen.display) if 'reach.' in row)
         prompt = next(y for y,row in enumerate(t.screen.display) if '›' in row)
         # Rows between the message's last text row and the composer's prompt row: a blank row and the

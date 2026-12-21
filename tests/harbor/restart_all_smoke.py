@@ -79,7 +79,7 @@ for record in (home/'.office/harbor-windows').iterdir():
     a=Terminal(config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='RESTART-A'),executable=binary)
     b=Terminal(config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='RESTART-B'),executable=binary)
     try:
-        a.picker('Saved Messages'); a.send(b'\x1b[5~')
+        a.picker('Saved Messages'); a.expect('Note 35:'); a.send(b'\x1b[5~')
         note=re.search(r'Note \d+:',a.text).group()
         a.click_text(note,button=2);a.click_text('Reply');a.send('anchored draft')
         a.send(b'\x1b[D'*3)

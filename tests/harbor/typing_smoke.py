@@ -183,6 +183,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-typing-frames-') as frames_direc
     assert all(t.screen.buffer[y][x].bold for x in range(t.cols) if t.screen.buffer[y][x].data in '●•')
     t.send(b'\x1b[5~')
     assert not bubble(t), t.text
+    t.pictures()
     history = settled_rows(t, frames)
     t.pump(.5)
     assert history == t.screen.display[4:20], ('History rows moved after they had settled', history, t.screen.display[4:20])

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         return [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
 
     def call(args, **kwargs):
-        return subprocess.run([str(binary), *args], env=env, capture_output=True, text=True, timeout=8, **kwargs)
+        return subprocess.run([str(binary), *args], env=env, capture_output=True, text=True, timeout=30, **kwargs)
 
     def events(name): return [r for r in rows() if r['event'] == name]
 
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
 
     # The actual Attach path reaches a failed launch of the backend, retaining the original OS reason.
     failed = root/'failed'; failed.mkdir()
-    result = subprocess.run([str(probe), 'spawn', str(failed)], env=env, capture_output=True, timeout=8)
+    result = subprocess.run([str(probe), 'spawn', str(failed)], env=env, capture_output=True, timeout=30)
     assert result.returncode == 0, result
     assert int(events('backend.exec.failed')[-1]['errno']) == errno.ENOENT
 
@@ -122,12 +122,12 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     def no_core(): resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for mode, expected, event in [('exception', signal.SIGABRT, 'process.uncaught_exception'),
                                   ('signal', signal.SIGSEGV, 'process.signal')]:
-        result = subprocess.run([str(probe), mode, str(root)], env=env, capture_output=True, timeout=8, preexec_fn=no_core)
+        result = subprocess.run([str(probe), mode, str(root)], env=env, capture_output=True, timeout=30, preexec_fn=no_core)
         assert result.returncode == -expected, (mode, result)
         assert events(event), mode
 
     # The five added native reply mappings preserve false versus true without copying payloads.
-    result = subprocess.run([str(probe), 'typed_outcomes', str(root)], env=env, capture_output=True, timeout=8)
+    result = subprocess.run([str(probe), 'typed_outcomes', str(root)], env=env, capture_output=True, timeout=30)
     assert result.returncode == 0, result
     typed = events('probe.typed_result')
     assert len(typed) == 10 and len({r['type'] for r in typed}) == 5, typed

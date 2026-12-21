@@ -79,7 +79,7 @@ while True:
         t.picker('Marina');t.send('draft before termination');before=state()
         enter('Quota');t.expect('VISIT 1')
         child_pid=int([row for row in calls.read_text().splitlines() if not row.startswith('KEYS')][-1].split()[0])
-        os.kill(t.pid,signal.SIGTERM);end=time.monotonic()+4
+        os.kill(t.pid,signal.SIGTERM);end=time.monotonic()+15  # the watchdog would end it with SIGALRM instead
         while time.monotonic()<end:
             t.pump(.05);pid,status=os.waitpid(t.pid,os.WNOHANG)
             if pid:

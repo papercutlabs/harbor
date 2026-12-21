@@ -8,6 +8,6 @@ try:
         t.send('A deliberately repeated message');t.send(b'\r');t.delivered('A deliberately repeated message')
         assert t.text.count('A deliberately repeated message')==count,t.text
     t.picker('Marina');t.picker('Studio')
-    assert t.text.count('A deliberately repeated message')==2,t.text
+    t.wait_for(lambda:t.text.count('A deliberately repeated message')==2,'The repeated messages did not come back')
     print('PASS temporary ID replacement; legitimate repeated sends remain distinct')
 finally:t.close()

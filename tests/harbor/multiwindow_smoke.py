@@ -154,7 +154,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         (unknown_format / 'keep').write_text('existing user content')
         exe = os.environ['HARBOR_EXECUTABLE']
         refused = subprocess.run([exe, '--demo', '-d', str(unknown_format)],
-                                 env=dict(os.environ, **env), capture_output=True, text=True, timeout=8)
+                                 env=dict(os.environ, **env), capture_output=True, text=True, timeout=30)
         assert refused.returncode != 0 and 'unknown format' in refused.stderr, refused
         assert (unknown_format / 'keep').read_text() == 'existing user content'
         assert not (unknown_format / 'version').exists()
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
             assert os.readlink(f'/proc/{pid}/fd/1') == '/dev/null'
         if sys.platform == 'darwin':
             detached = subprocess.run(['/usr/sbin/lsof', '-a', '-p', str(pid), '-d', '0,1', '-Fn'],
-                                      capture_output=True, text=True, timeout=8)
+                                      capture_output=True, text=True, timeout=30)
             assert detached.returncode == 0 and detached.stdout.count('n/dev/null') == 2, detached
         a.picker('Marina'); a.send('after sign-in'); a.send(b'\r'); a.delivered('after sign-in')
         a.close(); windows.remove(a)

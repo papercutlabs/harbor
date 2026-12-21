@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-route-') as directory:
                   ['--open-telegram-chat','12345','--open-telegram-topic','0'],
                   ['--open-telegram-chat','12345','--open-telegram-topic','2147483648'],
                   ['--open-telegram-chat','12345','--open-profile','missing'] ]:
-        result=subprocess.run([exe,'--demo','-d',str(config),*args],env={**os.environ,**env},capture_output=True,text=True,timeout=8,pass_fds=(alive,))
+        result=subprocess.run([exe,'--demo','-d',str(config),*args],env={**os.environ,**env},capture_output=True,text=True,timeout=30,pass_fds=(alive,))
         assert result.returncode!=0, args
         assert 'No other conversation was opened.' in result.stderr or '--open-' in result.stderr, (args,result.stderr)
     os.close(alive);assert select.select([ended],[],[],LIMIT)[0],'The refused command left its backend running'

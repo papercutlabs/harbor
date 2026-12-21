@@ -9,6 +9,7 @@ clipboard_file = Path(private.name) / 'clipboard.txt'
 def clipboard():
     return clipboard_file.read_text()
 def point(t,text):
+    t.expect(text)
     y = next(y for y,row in enumerate(t.screen.display) if text in row)
     for x in range(t.cols):
         if ''.join(t.screen.buffer[y][col].data for col in range(x,t.cols)).startswith(text):

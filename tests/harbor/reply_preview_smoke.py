@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-reply-proof-') as directory:
         t.expect('Correct cross-chat original.')
         t.expect('Original author:')
         t.expect('public quote')
+        t.wait_for(lambda: 'Loading original message' not in t.text, 'An original message never loaded')
         assert 'secret words' not in t.text, t.text
         assert 'Reply to a message' not in t.text, t.text
         # Unknown legacy target must not quote the same-id local message.

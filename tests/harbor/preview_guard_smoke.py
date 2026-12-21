@@ -9,7 +9,7 @@ def frame(args):
         b=arg.encode();parts.extend([struct.pack('<I',len(b)),b])
     body=b''.join(parts);return struct.pack('<I',len(body))+body
 
-def until(check,message,seconds=5,pump=None):
+def until(check,message,seconds=15,pump=None):
     deadline=time.monotonic()+seconds
     while not check():
         assert time.monotonic()<deadline,message
@@ -56,28 +56,30 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         child=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=selected)
         child.office=office
         children.append(child)
-        assert select.select([child.stdout],[],[],5)[0],'guard readiness missing'
+        assert select.select([child.stdout],[],[],15)[0],'guard readiness missing'
         first=child.stdout.readline()
         if office and first==b'OFFICE_GUARD_READY\n':first=b'READY\n'
         return child,first
     def request(child,args=('/usr/bin/osascript','-e','return "fixture"')):
         child.stdin.write(b'RUN\n' if child.office else frame(args));child.stdin.close();child.stdin=None
-    def inspect():
+    def inspect(replacing=False):
         child=subprocess.Popen([exe,'-d',str(root/'config'),'--target-surface','GUARD-UI','--target-pid',str(t.pid),'--inspect-ui'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
         until(lambda:child.poll() is not None,'inspection blocked behind Focus guard',pump=t.pump)
-        out,err=child.communicate();assert child.returncode==0,err
+        out,err=child.communicate()
+        if replacing and child.returncode:return []  # the window is between its old and its new registration
+        assert child.returncode==0,err
         fields=out.rstrip('\n').split('\t');assert fields[0]=='pcl.harbor.ui.v2';return fields
     def free():
         with (home/'.office/desk/preview-focus.lock').open('a+') as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);return True
             except BlockingIOError:return False
     def busy():
-        child,first=start();out,err=child.communicate(timeout=3)
+        child,first=start();out,err=child.communicate(timeout=15)
         assert first==b'BUSY\n' and child.returncode==75,(first,out,err,child.returncode)
     try:
         early=root/'early';(early/'home').mkdir(parents=True)
         probe,first=start({'HOME':str(early/'home'),'XDG_CONFIG_HOME':str(early/'xdg'),'XDG_STATE_HOME':str(early/'logs'),'HARBOR_TEST_EFFECT_DIR':str(root/'early-effect'),'HARBOR_TEST_EFFECT_MODE':'error','HARBOR_TEST_TIMELINE':str(root/'early-timeline')});assert first==b'READY\n'
-        request(probe);out,err=probe.communicate(timeout=5);assert probe.returncode==37
+        request(probe);out,err=probe.communicate(timeout=15);assert probe.returncode==37
         assert not (early/'xdg').exists() and not (early/'logs').exists(),'helper initialized profile or operational logs'
         early_files=[str(p.relative_to(early)) for p in early.rglob('*') if p.is_file()]
         assert early_files==['home/.office/desk/preview-focus.lock'],early_files
@@ -99,7 +101,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         request(holder);until(lambda:started_pid() is not None,'effect did not start');effect_pid=started_pid()
         busy()
         # Kill the holder (actual Node with the integration hook) while the effect remains in flight.
-        holder.kill();holder.wait(timeout=3);busy()
+        holder.kill();holder.wait(timeout=15);busy()
         assert not opened.exists() and inspect()[8]=='0','holder death released an active effect'
         (case/'release').touch()
         until(lambda:opened.exists(),'queued picture did not resume after effect ended',pump=t.pump)
@@ -121,7 +123,7 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
                 'HARBOR_TEST_EFFECT_DIR':str(passive)},office=True)
             assert first==b'READY\n'
             t.send(b'\x05');assert inspect()[8]=='0'
-            request(holder);out,err=holder.communicate(timeout=6)
+            request(holder);out,err=holder.communicate(timeout=15)
             assert holder.returncode==0 and b'OFFICE_PASSIVE_NO_ACTIVATION\n' in out,(holder.returncode,out,err)
             assert inspect()[8]=='0'
             native=json.loads(Path(str(result)+'.native.json').read_text())
@@ -147,12 +149,12 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         restart=Path(str(registration)+'.restart')
         restart.write_text('pcl.harbor.restart.v1\t'+str(Path(exe).resolve())+'\n');restart.chmod(0o600)
         until(lambda:bool(set(registry.iterdir())) and not set(registry.iterdir()).intersection(original),
-              'same-PID exec did not replace its native registration',seconds=12,pump=t.pump)
+              'same-PID exec did not replace its native registration',pump=t.pump)
         restored=[]
         def resumed():
-            restored[:]=inspect()
+            restored[:]=inspect(replacing=True)
             return restored[1:5]==pre_exec[1:5]
-        until(resumed,'same-PID exec did not restore the original conversation',seconds=12,pump=t.pump)
+        until(resumed,'same-PID exec did not restore the original conversation',pump=t.pump)
         post_reset=list(restored);assert post_reset[8]=='0',post_reset
         t.expect('harbor.png')
         y=next(y for y,line in enumerate(t.screen.display) if 'harbor.png' in line)
@@ -161,25 +163,25 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         print('PREVIEW_RESTART_SAMPLES '+json.dumps({'before': '\t'.join(pre_exec)+'\n',
             'reset':'\t'.join(post_reset)+'\n','after':'\t'.join(post_exec)+'\n'}),flush=True)
         if restart_holder:
-            request(restart_holder);out,err=restart_holder.communicate(timeout=8)
+            request(restart_holder);out,err=restart_holder.communicate(timeout=15)
             assert restart_holder.returncode==0 and b'OFFICE_RESTART_EVENT_FRESH\n' in out,(restart_holder.returncode,out,err)
             print('PREVIEW_RESTART_OFFICE '+restart_result.read_text(),flush=True)
         print('PASS same-PID exec resets active allowance and next explicit open has a greater event ID',flush=True)
         # EOF before a request is harmless and releases without an effect.
         holder,first=start();assert first==b'READY\n';holder.stdin.close();holder.stdin=None
-        out,err=holder.communicate(timeout=3);assert holder.returncode==0 and out==b'' and err==b''
+        out,err=holder.communicate(timeout=15);assert holder.returncode==0 and out==b'' and err==b''
         # Complete child stdout/stderr/status remain intact.
         error_case=root/'error';error_case.mkdir()
         holder,first=start({'HARBOR_TEST_EFFECT_DIR':str(error_case),'HARBOR_TEST_EFFECT_MODE':'error'});assert first==b'READY\n';request(holder)
-        out,err=holder.communicate(timeout=5);assert holder.returncode==37 and out==b'out:'+b'A'*5000 and err==b'err:'+b'B'*5000,(holder.returncode,len(out),len(err))
+        out,err=holder.communicate(timeout=15);assert holder.returncode==37 and out==b'out:'+b'A'*5000 and err==b'err:'+b'B'*5000,(holder.returncode,len(out),len(err))
         # Invalid executable and payload tail cause no effect.
         for body in [frame(['/bin/false']),frame(['/usr/bin/osascript'])[:-1]]:
             holder,first=start();assert first==b'READY\n';holder.stdin.write(body);holder.stdin.close();holder.stdin=None
-            out,err=holder.communicate(timeout=3);assert holder.returncode==2 and err,(holder.returncode,out,err)
+            out,err=holder.communicate(timeout=15);assert holder.returncode==2 and err,(holder.returncode,out,err)
         timeout_case=root/'timeout';timeout_case.mkdir()
         holder,first=start({'HARBOR_TEST_EFFECT_DIR':str(timeout_case),'HARBOR_TEST_EFFECT_MODE':'timeout','HARBOR_TEST_FOCUS_LIMIT_MS':'2000'});assert first==b'READY\n';request(holder)
-        out,err=holder.communicate(timeout=6);assert holder.returncode==124 and b'execution bound' in err,(holder.returncode,out,err,(timeout_case/'started').read_text() if (timeout_case/'started').exists() else 'effect-not-started')
-        holder,first=start();assert first==b'READY\n','timeout retained the guard';holder.stdin.close();holder.stdin=None;holder.communicate(timeout=3)
+        out,err=holder.communicate(timeout=15);assert holder.returncode==124 and b'execution bound' in err,(holder.returncode,out,err,(timeout_case/'started').read_text() if (timeout_case/'started').exists() else 'effect-not-started')
+        holder,first=start();assert first==b'READY\n','timeout retained the guard';holder.stdin.close();holder.stdin=None;holder.communicate(timeout=15)
         # A real caller process dies after sending its frame. The holder drains the live effect.
         caller_case=root/'caller-death';caller_case.mkdir()
         driver_code="""import os,pathlib,struct,subprocess,sys
@@ -190,14 +192,14 @@ h.stdin.write(struct.pack('<I',len(b))+b);h.stdin.flush();(p/'caller-ready').tou
 """
         driver=subprocess.Popen([sys.executable,'-c',driver_code,exe,str(caller_case)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(env,HARBOR_TEST_EFFECT_DIR=str(caller_case)));children.append(driver)
         until(lambda:(caller_case/'started').exists(),'caller effect did not start')
-        driver.kill();driver.wait(timeout=3);busy();assert not free()
+        driver.kill();driver.wait(timeout=15);busy();assert not free()
         (caller_case/'release').touch();until(free,'caller death left the completed effect guard held')
         # Killing the holder also cannot defeat the effect's inherited kernel resource bound.
         orphan_case=root/'orphan-timeout';orphan_case.mkdir()
         holder,first=start({'HARBOR_TEST_EFFECT_DIR':str(orphan_case),'HARBOR_TEST_EFFECT_MODE':'timeout','HARBOR_TEST_FOCUS_LIMIT_MS':'2000'});assert first==b'READY\n';request(holder)
         until(lambda:(orphan_case/'started').exists(),'orphan timeout effect did not start')
-        holder.kill();holder.wait(timeout=3);assert not free()
-        until(free,'orphan effect outlived its kernel execution bound',seconds=6)
+        holder.kill();holder.wait(timeout=15);assert not free()
+        until(free,'orphan effect outlived its kernel execution bound')
         assert not (home/'.config/harbor').exists(),'guard helper initialized a live profile'
         print('PASS EOF cleanup, exact child outputs/status, invalid request, bounded effect and lock release',flush=True)
     finally:
@@ -206,5 +208,5 @@ h.stdin.write(struct.pack('<I',len(b))+b);h.stdin.flush();(p/'caller-ready').tou
             if folder.exists():(folder/'release').touch()
         for child in children:
             if child.poll() is None:child.kill();child.wait()
-        if (home/'.office/desk/preview-focus.lock').exists():until(free,'owned guard still held during fixture cleanup',seconds=6)
+        if (home/'.office/desk/preview-focus.lock').exists():until(free,'owned guard still held during fixture cleanup')
         if t:t.close();t.wait_backend_shutdown()

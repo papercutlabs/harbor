@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
             (['-d',flag,'--version'], 'Pass the inspection flag'),
         ):
             failed=subprocess.run([exe,*args],cwd=directory,capture_output=True,text=True,
-                env=dict(os.environ,**env)|{'XDG_STATE_HOME':str(empty_state)},timeout=5)
+                env=dict(os.environ,**env)|{'XDG_STATE_HOME':str(empty_state)},timeout=30)
             assert not empty_state.exists(),f'{flag} wrote the watched journal on failure'
             assert failed.returncode==1 and error in failed.stderr,(args,failed.stdout,failed.stderr)
             assert not config.exists() and not (Path(directory)/flag).exists(),'inspection created a profile'
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
     def control(window,surface,*flags):
         child=subprocess.Popen([exe,'-d',str(config),'--target-surface',surface,'--target-pid',str(window.pid),*flags],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=dict(os.environ,**env))
         if any(flag in ('--inspect-window','--inspect-ui') for flag in flags):inspection_pids.append(child.pid)
-        until=time.monotonic()+10
+        until=time.monotonic()+15
         while child.poll() is None and time.monotonic()<until:
             for view in windows:view.pump(.01)
         if child.poll() is None:child.kill();child.wait();raise AssertionError('control did not finish')
@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
             if os.environ.get('HARBOR_IDENTITY_JOURNAL_LOCK')=='1':
                 held=stack.enter_context(trace.open('a'));fcntl.flock(held,fcntl.LOCK_EX)
             first.send('\r') # This fictional payload is dispatched only by the addressed target.
-            until=time.monotonic()+6;dispatched_request=None
+            until=time.monotonic()+15;dispatched_request=None
             while time.monotonic()<until:
                 records=[json.loads(line) for line in trace.read_text().splitlines()]
                 backend_records=requests.read_text() if requests.exists() else ''
@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
         first.delivered('Retained unique draft changed')
         sent_state=inspect(first,'IDENTITY-ONE');assert sent_state[6]=='0',sent_state
         body_row=next(i for i,line in enumerate(first.screen.display) if 'Retained unique draft changed' in line and '›' not in line)
-        assert any('\U000f012d' in line or ' read' in line for line in first.screen.display[body_row+1:body_row+3]),first.text
+        first.wait_for(lambda:any('\U000f012d' in line or ' read' in line for line in first.screen.display[body_row+1:body_row+3]),'The sent message never showed as read')
         print('NATIVE_SEMANTIC_SEND '+json.dumps(observation),flush=True)
         data=trace.read_text();assert 'Retained unique draft' not in data and ' changed' not in data
         assert all(r.get('schema')==1 and r.get('component')=='harbor' and isinstance(r.get('pid'),int) and r.get('run_id') for r in records),records

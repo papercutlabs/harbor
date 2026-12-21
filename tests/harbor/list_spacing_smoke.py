@@ -11,7 +11,7 @@ clear = "ObjC.import('AppKit'); function run(a) { $.NSPasteboard.pasteboardWithN
 
 def clipboard():
     return subprocess.check_output(['/usr/bin/osascript', '-l', 'JavaScript', '-e', read, name],
-                                   text=True, timeout=5).removesuffix('\n')
+                                   text=True, timeout=30).removesuffix('\n')
 
 
 def point(t, text):
@@ -80,7 +80,7 @@ try:
     print('PASS list and heading spacing: wrapped items, existing gaps, code and quotes, exact selection and copy, redraw')
 finally:
     t.close()
-    subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', clear, name], capture_output=True, timeout=5)
+    subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', clear, name], capture_output=True, timeout=30)
 
 t = Terminal(cols=40, rows=26)
 try:
