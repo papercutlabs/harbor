@@ -78,6 +78,7 @@ class HarborStream(pyte.ByteStream):
     events = pyte.ByteStream.events | {'scroll_up', 'scroll_down'}
 
 class Terminal:
+    windows = {}  # config folder -> every window opened on it, for the wait in wait_backend_shutdown
     def __init__(self, cols=56, rows=38, config_dir=None, extra_env=None, executable=None, args=None, ready='Ctrl+/'):
         self.dir = tempfile.TemporaryDirectory(prefix='harbor-native-') if config_dir is None else None
         self.config = str(config_dir) if config_dir is not None else self.dir.name + '/config'
@@ -89,8 +90,10 @@ class Terminal:
         self.vt_pending = b''
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+        self.ended, alive = os.pipe()  # the window and the backend it starts inherit `alive`
         self.pid = os.fork()
         if self.pid == 0:
+            os.set_inheritable(alive, True)
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
             for i in range(3): os.dup2(slave, i)
@@ -101,6 +104,8 @@ class Terminal:
             exe = Path(executable or os.environ.get('HARBOR_EXECUTABLE', ROOT/'build-harbor/bin/harbor'))
             os.execv(str(exe), [str(exe), '--demo', '-d', self.config] + list(args or []))
         os.close(slave)
+        os.close(alive)
+        self.windows.setdefault(self.config, []).append(self)
         try: self.expect(ready, timeout=10)
         except AssertionError as error:
             trace = self.startup_trace(extra_env)
@@ -268,26 +273,25 @@ class Terminal:
             os.kill(self.pid,signal.SIGKILL)
             os.waitpid(self.pid,0)
         os.close(self.master)
-        if self.dir:
+        if not any(window.running() for window in self.windows.get(self.config, [])):
             self.wait_backend_shutdown()
+        if self.dir:
             self.dir.cleanup()
 
+    def running(self):
+        try: os.kill(self.pid, 0)
+        except ProcessLookupError: return False
+        return True
+
     def wait_backend_shutdown(self):
-        # The caller owns this config and has closed its last UI. The detached backend
-        # removes the socket first, then holds session.lock through its final writes.
-        # Shared-window callers leave this wait to their last owning fixture.
-        deadline = time.monotonic() + 5
-        lock_path = Path(self.config) / 'session.lock'
-        while lock_path.exists():
-            with lock_path.open('r') as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    if not (Path(self.config) / 'session.sock').exists():
-                        break
-                except BlockingIOError:
-                    pass
-            assert time.monotonic() < deadline, 'Owned Harbor backend did not finish shutdown'
-            time.sleep(.01)
+        # After the last window closes, its backend still writes to the config and state folders, and a check that
+        # deletes them then fails (PCL-2124). close() waits here for every process those windows started: each holds
+        # the write end of its window's pipe, so the read end reports end of file when the last of them has gone.
+        deadline = time.monotonic() + 15
+        for window in self.windows.pop(self.config, []):
+            left = max(0, deadline - time.monotonic())
+            assert select.select([window.ended], [], [], left)[0], f'A process of Harbor window {window.pid} outlived its last window'
+            os.close(window.ended)
 
 if __name__=='__main__':
     passed=[]
