@@ -41,9 +41,8 @@ env = dict(os.environ, HARBOR_EXECUTABLE=str(build / "bin/harbor"),
            HARBOR_TRACE_PROBE=str(build / "bin/harbor-trace-probe"))
 
 
-# Seconds before a lane is stopped as hung. It only bounds a failure: desk alone, which waits out Harbor's real
-# two-minute idle time, took 199 s on a loaded host (PCL-2124).
-LANE_LIMIT = 600
+# Seconds before a lane is stopped as hung. It only bounds a failure.
+LANE_LIMIT = 240
 
 def describe(path):
     if not path.exists():

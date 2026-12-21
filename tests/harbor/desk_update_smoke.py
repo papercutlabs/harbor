@@ -1,6 +1,6 @@
-"""Safe Office update: pure production clock/state gates and one real two-minute native exit.
+"""Safe Office update: pure production clock/state gates and one native exit after a short idle interval.
 
-Only disposable --demo state is used. The test never overrides the production idle interval.
+Only disposable --demo state is used. desk_update_test.cpp holds the production interval at two minutes.
 The sibling owns an independent draft on the same backend and must remain usable throughout.
 """
 import json
@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 from native_smoke import LIMIT, Terminal, ROOT
+
+IDLE = .3  # seconds without input before the opted window may exit; a pause of twice that shows that it does not
 
 with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as directory:
     work = Path(directory)
@@ -24,7 +26,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
     env = {'HOME': str(work/'home'), 'XDG_CONFIG_HOME': str(work/'xdg'),
            'HARBOR_DESK_STRIP_FILE': '', 'HARBOR_DESK_UPDATE_FILE': '', 'CMUX_SURFACE_ID': ''}
     surface = 'surface:owned-update-fixture'
-    opted = dict(env, CMUX_SURFACE_ID=surface, HARBOR_DESK_UPDATE_FILE=str(request))
+    opted = dict(env, CMUX_SURFACE_ID=surface, HARBOR_DESK_UPDATE_FILE=str(request),
+                 HARBOR_TEST_DESK_IDLE_MS=str(int(IDLE * 1000)))
     stable = config/('harbor-state.surface-' + surface.encode().hex().upper())
     revision = 'a'*40
     wanted = f'pcl.desk.update.v1\t{os.getpid()}\t{revision}\n'
@@ -54,23 +57,22 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
         assert stable.exists() and (config/'harbor-state').read_bytes() == numeric
         assert active(migrated).endswith('\tstudio'), migrated
         write_request()
-        a.send(b'\x1b[200~ still drafting\x1b[201~'); a.pump(.5)
+        a.send(b'\x1b[200~ still drafting\x1b[201~'); a.pump(IDLE * 2)
         assert request.read_text() == wanted and 'still drafting' in a.text
         # A normal user quit never acknowledges the request, including an outstanding draft.
         a.close(); windows.remove(a); a = None
         assert request.read_text() == wanted, request.read_text()
         a = Terminal(config_dir=config, extra_env=opted); windows.append(a)
         a.expect('migration draft still drafting'); assert a.screen.title == 'Studio', a.text
-        a.send(b'\x15')
-        last_input_at = time.monotonic()  # before the last key, so the idle time below is never measured short
-        a.send(b'\x07')  # empty draft and explicit latest; these are real input
         b = Terminal(config_dir=config, extra_env=env); windows.append(b)
         b.picker('Marina'); b.send('independent sibling draft')
         write_request('pcl.desk.update.v1\t1\t' + revision + '\n')
-        a.pump(.4); assert request.read_text().startswith('pcl.desk.update.v1\t1\t')
+        a.send(b'\x15')  # empty draft: from here only the request's owner is wrong
+        a.pump(IDLE * 2); assert request.read_text().startswith('pcl.desk.update.v1\t1\t')
+        last_input_at = time.monotonic()  # before the last key, so the idle time below is never measured short
+        a.send(b'\x07')  # explicit latest is real input, so the interval starts again
         write_request()
-        # This is the real public interval, not a shortened fixture clock. No input is sent to a.
-        end = last_input_at + 120 + LIMIT
+        end = last_input_at + IDLE + LIMIT  # no input is sent to a
         while time.monotonic() < end:
             a.pump(.1); b.pump(.02)
             pid, status = os.waitpid(a.pid, os.WNOHANG)
@@ -78,9 +80,9 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
                 reaped = True
                 assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
                 break
-        assert reaped, 'safe native UI did not exit after the production idle interval'
+        assert reaped, 'safe native UI did not exit after the idle interval'
         elapsed = time.monotonic() - last_input_at
-        assert elapsed >= 119.9, elapsed  # the two processes' clocks may drift by a few ms
+        assert elapsed >= IDLE, elapsed
         assert request.read_text() == ack, request.read_text()
         persisted = stable.read_text()
         assert active(persisted).endswith('\tstudio'), persisted
@@ -102,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-desk-update-', dir='/tmp') as di
                 'stableState': persisted, 'numericSlotMigratedReadOnly': True,
                 'resumedTitleAfterNumericSlotOccupied': resumed.screen.title,
                 'siblingTitle': b.screen.title, 'siblingDraftKept': True}, indent=2) + '\n')
-        print('PASS real 120000ms safe update: draft blocks request acknowledgment; user quit leaves request; '
+        print('PASS safe update after an idle interval: draft blocks request acknowledgment; user quit leaves request; '
               'exact atomic ack and normal UI-only exit; selected chat resumes despite occupied numeric slot; '
               'shared-backend sibling and draft survive', flush=True)
     finally:

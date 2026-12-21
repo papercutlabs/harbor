@@ -80,5 +80,5 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
             passed('Direct --picker opens actual conversation in same CLI')
         finally:t.close()
     finally:
-        owner.close();owner.wait_backend_shutdown()
+        owner.close()
 if ROOT:(ROOT/'cli-proof-result.json').write_text(json.dumps({'checks':checks,'executable':str(EXE),'passed':len(checks)},indent=2)+'\n')

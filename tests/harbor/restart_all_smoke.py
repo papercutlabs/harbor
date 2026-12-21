@@ -3,9 +3,9 @@
 HARBOR_OFFICE_RESTART_MODULE optionally exercises the compiled Office publisher too.
 That integration overrides only update preparation; Office's normal buildUpdate has its own tests.
 """
-import fcntl, json, os, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-from native_smoke import Terminal, ROOT
+from native_smoke import Terminal, ROOT, answered
 
 with tempfile.TemporaryDirectory(prefix='harbor-restart-all-',dir='/tmp') as directory:
     home=Path(directory); config=home/'profile'
@@ -94,8 +94,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         b.message_tool('Keep the details quiet','Edit')
         b.clear_draft();b.send('edited draft');b.expect('Editing your message')
         def native_window_runs(until):
-            result={}
-            for window,surface in ((a,'RESTART-A'),(b,'RESTART-B')):
+            def ask():
                 child=subprocess.Popen([str(binary),'-d',str(config),'--target-surface',surface,
                     '--target-pid',str(window.pid),'--inspect-window'],stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,text=True,env=dict(os.environ,**env))
@@ -103,14 +102,17 @@ for record in (home/'.office/harbor-windows').iterdir():
                     while child.poll() is None and time.monotonic()<until:
                         a.pump(.01);b.pump(.01)
                     assert child.poll() is not None,'addressed window inspection did not finish'
-                    out,err=child.communicate();assert child.returncode==0,err
-                    fields=out.rstrip('\n').split('\t')
-                    assert len(fields)==10 and fields[:3]==['pcl.harbor.window.v1',str(window.pid),surface],fields
-                    assert fields[3].startswith(str(window.pid)+'-') and fields[4].isdigit(),fields
-                    assert fields[5].count('.')==2 and fields[6],fields
-                    result[window.pid]=fields[3:7] # actual run, start, loaded version and revision
+                    out,err=child.communicate();return child.returncode,out,err
                 finally:
                     if child.poll() is None:child.kill();child.wait()
+            result={}
+            for window,surface in ((a,'RESTART-A'),(b,'RESTART-B')):
+                code,out,err=answered(ask);assert code==0,err
+                fields=out.rstrip('\n').split('\t')
+                assert len(fields)==10 and fields[:3]==['pcl.harbor.window.v1',str(window.pid),surface],fields
+                assert fields[3].startswith(str(window.pid)+'-') and fields[4].isdigit(),fields
+                assert fields[5].count('.')==2 and fields[6],fields
+                result[window.pid]=fields[3:7] # actual run, start, loaded version and revision
             return result
         original_window_runs=native_window_runs(time.monotonic()+15);assert len(original_window_runs)==2
         old_names=set((home/'.office/harbor-windows').iterdir())
@@ -245,12 +247,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         raise
     finally:
         b.close();a.close()
-        # Last-UI exit precedes backend cleanup. Wait for the backend's existing shutdown lock
-        # after its socket is removed, so temporary state cannot race the backend's final writes.
-        until=time.monotonic()+15
-        while (config/'session.sock').exists() and time.monotonic()<until:time.sleep(.01)
         assert not (config/'session.sock').exists(),'owned demo backend did not stop'
-        with (config/'session.lock').open('a') as lock:fcntl.flock(lock,fcntl.LOCK_EX)
         evidence=os.environ.get('HARBOR_RESTART_EVIDENCE_DIR')
         if evidence:
             destination=Path(evidence);destination.mkdir(parents=True,exist_ok=True)

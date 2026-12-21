@@ -88,6 +88,13 @@ class HarborStream(pyte.ByteStream):
 # (PCL-2124). Give a shorter limit only where the time is what the check proves, and say so there.
 LIMIT = 15
 
+def answered(ask):
+    # Harbor gives a window 2 s to answer a question about itself, and says to inspect again when it did not, as on a
+    # host that stood still or in a window still replacing itself. `ask` returns (code, output, error).
+    end = time.monotonic() + LIMIT
+    while 'outcome is unknown' in (result := ask())[2] and time.monotonic() < end: pass
+    return result
+
 class Terminal:
     windows = {}  # config folder -> every window opened on it, for the wait in wait_backend_shutdown
     def __init__(self, cols=56, rows=38, config_dir=None, extra_env=None, executable=None, args=None, ready='Ctrl+/'):
@@ -101,6 +108,7 @@ class Terminal:
         self.vt_pending = b''
         self.marks, self.part = dict.fromkeys([b'frame', b'drawn', b'settled', b'saved'], 0), b''  # marks seen, and the start of a cut-off one
         self.reading = self.closed = False
+        self.unwaited = False  # something was written, or resized twice, without waiting for its own settled mark
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
         self.ended, alive = os.pipe()  # the window and the backend it starts inherit `alive`
@@ -163,7 +171,7 @@ class Terminal:
                 self.raw.extend(data)
                 for change in READER.finditer(self.raw,max(0,seen-8)): self.reading=change[0].endswith(b'h')
                 for query in QUERY.finditer(self.raw, self.answered):
-                    os.write(self.master, theme_reply(query))
+                    os.write(self.master, theme_reply(query)); self.unwaited = True
                     self.answered = query.end()
                 # pyte does not implement Kitty APCs; a terminal without graphics ignores them.
                 self.vt_pending += data
@@ -192,7 +200,7 @@ class Terminal:
         """
         data = data.encode() if isinstance(data, str) else data
         if wait is not None:
-            os.write(self.master, data)
+            os.write(self.master, data); self.unwaited = True
             return self.pump(wait)
         # A terminal holds 1022 bytes of input. Harbor could handle the first part of more than that, and say so, while
         # the rest still waits to be written, so longer input goes in parts, each cut before an escape sequence.
@@ -214,10 +222,14 @@ class Terminal:
         deadline = time.monotonic() + paints
         while self.marks[b'settled'] == settled and len(self.raw) == before and not self.closed and time.monotonic() < deadline:
             self.pump(.01)
-        while not self.closed:
-            seen = len(self.raw)
-            self.pump(.02)
-            if len(self.raw) == seen: break
+        # The mark says the frame is drawn and read. Without one, or when it may belong to an earlier write that
+        # nobody waited for, the output going quiet is all there is.
+        if self.marks[b'settled'] == settled or self.unwaited:
+            self.unwaited = False
+            while not self.closed:
+                seen = len(self.raw)
+                self.pump(.02)
+                if len(self.raw) == seen: break
         return self.text
     def expect(self, text, timeout=LIMIT):
         end=time.monotonic()+timeout
@@ -291,6 +303,7 @@ class Terminal:
         fcntl.ioctl(self.master,termios.TIOCSWINSZ,struct.pack('HHHH',rows,cols,0,0))
         os.kill(self.pid,signal.SIGWINCH)
         if changed: self.handled(f'a resize to {cols}x{rows}')
+        self.unwaited = True  # the system signals the new size too, so Harbor may handle it twice
     def saved(self):
         # Harbor saves every 2 s and marks each save, also one that changes nothing. The next one covers all input so far.
         saved=self.marks[b'saved']

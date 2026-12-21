@@ -66,7 +66,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-clear-draft-') as config:
         expect_empty_composer(terminal, 'Studio')
     finally:
         terminal.close()
-        terminal.wait_backend_shutdown()
 
     terminal = Terminal(cols=56, rows=38, config_dir=config)
     try:
@@ -76,6 +75,5 @@ with tempfile.TemporaryDirectory(prefix='harbor-clear-draft-') as config:
         terminal.expect('Other chat keeps its draft')
     finally:
         terminal.close()
-        terminal.wait_backend_shutdown()
 
 print('PASS Ctrl+C clears the whole focused multiline composer and preserves focus, persisted state and other drafts')

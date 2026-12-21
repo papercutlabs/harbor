@@ -1,5 +1,5 @@
 """Real shipped guard, effect process, inherited lock, responsive native UI; no OS app effects."""
-from native_smoke import Terminal,ROOT
+from native_smoke import Terminal,ROOT,answered
 from pathlib import Path
 import fcntl,json,os,select,signal,struct,subprocess,sys,tempfile,time
 exe=os.environ['HARBOR_EXECUTABLE']
@@ -62,12 +62,14 @@ with open(os.environ['HARBOR_TEST_OPENED'],'a') as f:f.write(sys.argv[1]+'\\n')
         return child,first
     def request(child,args=('/usr/bin/osascript','-e','return "fixture"')):
         child.stdin.write(b'RUN\n' if child.office else frame(args));child.stdin.close();child.stdin=None
-    def inspect(replacing=False):
+    def inspection():
         child=subprocess.Popen([exe,'-d',str(root/'config'),'--target-surface','GUARD-UI','--target-pid',str(t.pid),'--inspect-ui'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
         until(lambda:child.poll() is not None,'inspection blocked behind Focus guard',pump=t.pump)
-        out,err=child.communicate()
-        if replacing and child.returncode:return []  # the window is between its old and its new registration
-        assert child.returncode==0,err
+        out,err=child.communicate();return child.returncode,out,err
+    def inspect(replacing=False):
+        code,out,err=answered(inspection)
+        if replacing and code:return []  # the window is between its old and its new registration
+        assert code==0,err
         fields=out.rstrip('\n').split('\t');assert fields[0]=='pcl.harbor.ui.v2';return fields
     def free():
         with (home/'.office/desk/preview-focus.lock').open('a+') as lock:
@@ -209,4 +211,4 @@ h.stdin.write(struct.pack('<I',len(b))+b);h.stdin.flush();(p/'caller-ready').tou
         for child in children:
             if child.poll() is None:child.kill();child.wait()
         if (home/'.office/desk/preview-focus.lock').exists():until(free,'owned guard still held during fixture cleanup')
-        if t:t.close();t.wait_backend_shutdown()
+        if t:t.close()

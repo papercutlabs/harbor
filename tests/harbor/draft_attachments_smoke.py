@@ -108,4 +108,3 @@ with tempfile.TemporaryDirectory(prefix='duet-attach-', dir='/tmp') as directory
         print('PASS native staged thumbnails, exact Preview and Quick Look targets, caret, chat isolation, removal, explicit send')
     finally:
         terminal.close()
-        terminal.wait_backend_shutdown()

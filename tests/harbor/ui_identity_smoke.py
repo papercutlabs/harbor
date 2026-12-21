@@ -1,5 +1,5 @@
 """Read current chat through the real CLI and park duplicates without discarding composer state."""
-from native_smoke import Terminal
+from native_smoke import Terminal, answered
 from pathlib import Path
 import contextlib, fcntl, json, os, re, shutil, subprocess, tempfile, time
 def semantic_send_observation(requests,receipts,chat,text,target_pid,receipt_pid,records,expected_full_request,foreign_receipts=()):
@@ -65,13 +65,13 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
         if child.poll() is None:child.kill();child.wait();raise AssertionError('control did not finish')
         out,err=child.communicate();return child.returncode,out,err
     def inspect(window,surface):
-        code,out,err=control(window,surface,'--inspect-ui');assert code==0,err
+        code,out,err=answered(lambda:control(window,surface,'--inspect-ui'));assert code==0,err
         fields=out.rstrip('\n').split('\t');assert len(fields)==9,fields
         assert fields[:3]==['pcl.harbor.ui.v2',str(window.pid),surface]
         return fields
     samples=[];inspection_pids=[]
     def inspect_window(window,surface):
-        code,out,err=control(window,surface,'--inspect-window');assert code==0,err
+        code,out,err=answered(lambda:control(window,surface,'--inspect-window'));assert code==0,err
         fields=out.rstrip('\n').split('\t');assert len(fields)==10,fields
         assert fields[:3]==['pcl.harbor.window.v1',str(window.pid),surface]
         assert fields[3].startswith(str(window.pid)+'-') and fields[4].isdigit()
@@ -181,8 +181,6 @@ with tempfile.TemporaryDirectory(prefix='hi-',dir='/tmp') as directory:
     finally:
         try:
             for view in windows:view.close()
-            if windows:windows[-1].wait_backend_shutdown()
-            if windows:windows[-1].wait_backend_shutdown()
         except BaseException:
             retain_failure()
             raise

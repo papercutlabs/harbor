@@ -39,5 +39,4 @@ with tempfile.TemporaryDirectory(prefix='harbor-draft-restore-', dir='/tmp') as 
         assert decoded_sends(requests) == [('studio', 'caption kept', str(copies[0]))], decoded_sends(requests)
     finally:
         t.close()
-        t.wait_backend_shutdown()
 print('PASS staged photo and caption restored after the window closed; the pasted temporary file was copied')

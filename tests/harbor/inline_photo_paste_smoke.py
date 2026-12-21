@@ -11,7 +11,7 @@ import uuid
 
 from PIL import Image
 
-from native_smoke import ROOT, Terminal
+from native_smoke import ROOT, Terminal, answered
 
 
 def paste_paths(terminal, *paths):
@@ -45,6 +45,12 @@ def decoded_sends(path):
 
 
 def inspect(terminal, env):
+    code, output, error = answered(lambda: inspection(terminal, env))
+    assert code == 0, error
+    return output.strip().split('\t')
+
+
+def inspection(terminal, env):
     binary = os.environ.get('HARBOR_EXECUTABLE', ROOT / 'build-harbor/bin/harbor')
     args = [str(binary), '-d', terminal.config, '--target-surface', env['CMUX_SURFACE_ID'],
             '--target-pid', str(terminal.pid), '--inspect-ui']
@@ -56,8 +62,7 @@ def inspect(terminal, env):
         if player.poll() is None:
             player.kill()
         output, error = player.communicate()
-    assert player.returncode == 0, error
-    return output.strip().split('\t')
+    return player.returncode, output, error
 
 
 def main():
@@ -156,7 +161,6 @@ def main():
                 print('PASS Ctrl+V reads PNG from a real private macOS pasteboard')
         finally:
             terminal.close()
-            terminal.wait_backend_shutdown()
             if mac:
                 pasteboard()
 
