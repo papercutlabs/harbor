@@ -17,7 +17,7 @@ def row_of(t, text):
 def prose(t):
     return ' '.join(row.strip() for row in t.screen.display if row.strip())
 
-def wait_for(t, text, timeout=6):
+def wait_for(t, text, timeout=15):
     end = time.monotonic() + timeout
     while text not in t.text and time.monotonic() < end: t.pump(.1)
     assert text in t.text, f'Missing {text!r}:\n{t.text}'
@@ -158,7 +158,7 @@ for use_click in (False, True):
         fixture = str(ROOT / 'tests/harbor/fixtures/new-shelf.md')
         t.send('\x1b[200~' + fixture + '\x1b[201~')
         t.expect('Preview attachments'); release()
-        wait_for(t, '↓ 3 new', timeout=8)
+        wait_for(t, '↓ 3 new')
         capture(t, f'unseen-attachment-{"click" if use_click else "key"}-56')
         if use_click: t.click_text('↓ 3 new')
         else: t.send(b'\x07')
@@ -194,7 +194,7 @@ for context, use_click in [('reply', False), ('edit', True)]:
         before = prompt_row(t)
         history = t.screen.display[:before - 3]
         release()
-        wait_for(t, '↓ 3 new', timeout=8)
+        wait_for(t, '↓ 3 new')
         bar = row_of(t, '↓ 3 new')
         assert bar == before - 3 and row_of(t, label) == bar + 1, t.text
         assert t.screen.display[:before - 3] == history, t.text

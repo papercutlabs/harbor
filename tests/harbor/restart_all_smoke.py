@@ -112,25 +112,25 @@ for record in (home/'.office/harbor-windows').iterdir():
                 finally:
                     if child.poll() is None:child.kill();child.wait()
             return result
-        original_window_runs=native_window_runs(time.monotonic()+12);assert len(original_window_runs)==2
+        original_window_runs=native_window_runs(time.monotonic()+15);assert len(original_window_runs)==2
         old_names=set((home/'.office/harbor-windows').iterdir())
         old_socket=(config/'session.sock').stat().st_ino
         old_backend=backend_pid()
         failure=home/'fail-update';failure.touch()
-        update_from_settings(a);a.expect('fixture preparation failed',timeout=5)
-        a.expect('press any key to return to Harbor',timeout=5)
+        update_from_settings(a);a.expect('fixture preparation failed')
+        a.expect('press any key to return to Harbor')
         assert set((home/'.office/harbor-windows').iterdir())==old_names
         assert (config/'session.sock').stat().st_ino==old_socket
         assert backend_pid()==old_backend,'preparation failure replaced the original backend'
         resumed=len(a.raw);a.send(b' ')
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while b'\x1b]2;Saved Messages\x07' not in a.raw[resumed:] and time.monotonic()<end:a.pump(.05)
         assert b'\x1b]2;Saved Messages\x07' in a.raw[resumed:],'failed update did not return terminal ownership'
         a.expect('anchored draft');b.expect('edited draft')
         failure.unlink()
         a_start,b_start=len(a.raw),len(b.raw)
         update_from_settings(a)
-        end=time.monotonic()+12
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             names=set((home/'.office/harbor-windows').iterdir())
@@ -144,7 +144,7 @@ for record in (home/'.office/harbor-windows').iterdir():
                    for pid in original_window_runs),'exec-in-place kept an old native generation'
         print('NATIVE_WINDOW_RESTART '+json.dumps({'before':original_window_runs,'after':replaced_window_runs}),flush=True)
         print('BACKEND_RESTART '+json.dumps({'before_pid':old_backend,'after_pid':new_backend,'socket_inode_reused':(config/'session.sock').stat().st_ino==old_socket}),flush=True)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             if b'Saved Messages' in a.raw[a_start:] and b'Studio' in b.raw[b_start:]:break
@@ -156,7 +156,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         if target_binary==binary:
             assert all(fields[3]==original_window_runs[pid][3] for pid,fields in replaced_window_runs.items()),replaced_window_runs
         # A fresh backend may supply chat metadata/drafts before the anchored message page.
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             after=[row.strip() for row in a.screen.display if 'Note ' in row]
@@ -188,10 +188,10 @@ for record in (home/'.office/harbor-windows').iterdir():
             return [line.rstrip() for line in t.screen.display[3:prompt]]
         return_view=draft_history(a)
         a.send(b'\x0f');a.click_text('Search or pinned messages');a.click_text('Pinned messages')
-        a.expect('Original plan',timeout=5);a.click_text('Original plan');a.expect('Showing the message',timeout=5)
+        a.expect('Original plan');a.click_text('Original plan');a.expect('Showing the message')
         def original(t):
             return next(((i,line.rstrip()) for i,line in enumerate(t.screen.display) if line.strip().startswith('Original plan:')),None)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while original(a) is None and time.monotonic()<end:a.pump(.05)
         visited=original(a);assert visited,a.text
         fixture=str(ROOT/'tests/harbor/fixtures/new-shelf.md')
@@ -202,14 +202,14 @@ for record in (home/'.office/harbor-windows').iterdir():
         old_backend=backend_pid()
         a_start,b_start=len(a.raw),len(b.raw)
         update_from_settings(a)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             if not any(path.exists() for path in old_names if path!=b_name):break
         else:raise AssertionError('initiating UI did not leave for the prepared version')
         assert b_name.exists() and 'Preview attachments' in b.text,'pending attachment was interrupted'
         b.click_text('Cancel')
-        end=time.monotonic()+12
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             names=set((home/'.office/harbor-windows').iterdir())
@@ -218,7 +218,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         assert backend_pid()!=old_backend,'old shared backend process survived the attachment-deferred restart'
         a.expect('visit draft');b.expect('live draft')
         a.send(b'\x0f');a.click_text('Return to previous position')
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05)
             if draft_history(a)==return_view:break
@@ -247,7 +247,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         b.close();a.close()
         # Last-UI exit precedes backend cleanup. Wait for the backend's existing shutdown lock
         # after its socket is removed, so temporary state cannot race the backend's final writes.
-        until=time.monotonic()+5
+        until=time.monotonic()+15
         while (config/'session.sock').exists() and time.monotonic()<until:time.sleep(.01)
         assert not (config/'session.sock').exists(),'owned demo backend did not stop'
         with (config/'session.lock').open('a') as lock:fcntl.flock(lock,fcntl.LOCK_EX)

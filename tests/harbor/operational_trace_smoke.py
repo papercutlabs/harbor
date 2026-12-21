@@ -23,7 +23,7 @@ secret = 'SECRET_MESSAGE_AUTHCODE_TOKEN_937411'
 
 
 def wait(predicate, description):
-    end = time.monotonic() + 6
+    end = time.monotonic() + 15
     while time.monotonic() < end:
         if predicate(): return
         time.sleep(.03)

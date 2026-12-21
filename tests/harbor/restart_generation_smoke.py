@@ -17,7 +17,7 @@ class WaitingWindow(Terminal):
         self.awaiting=True
         super().__init__(**arguments)
         self.awaiting=False
-    def expect(self, needle, timeout=10):
+    def expect(self, needle, timeout=15):
         return super().expect('Updating Harbor: waiting' if self.awaiting and needle=='Ctrl+/' else needle,timeout)
 
 def identity(config):

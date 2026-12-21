@@ -154,7 +154,7 @@ try:
     tools(t, 'That was the quote', 'Expand quote'); t.expect('│ second quoted line')
     t.send('draft stays put')
     actions(t, 'Replying to the original plan.'); t.click_text('Go to replied message')
-    t.expect('Original plan: keep drafts unique and offline.', timeout=5)
+    t.expect('Original plan: keep drafts unique and offline.')
     assert 'get-message chat=rich msg=' in read(requests), read(requests)
     commands(t, 'Return to previous position'); t.expect('Replying to the original plan.')
     t.expect('│ Doug: Original plan: keep drafts unique'); t.send(b'\x1b'); t.expect('draft stays put')
@@ -169,7 +169,7 @@ try:
     open_rich(t)
     actions(t, 'This replies to a message'); t.click_text('Go to replied message')
     # an explicit failure is reported at once, well before the 12 s visit timeout
-    t.expect('The original message is unavailable', timeout=3)
+    t.expect('The original message is unavailable', timeout=8)
     # the failed visit leaves no stale mark behind: Return is not offered
     t.click_text('/ Commands'); t.expect('│ Commands'); gone(t, 'Return to previous position'); t.send(b'\x1b')
     print('PASS explicit original failure is immediate and forgets the return mark')
@@ -197,7 +197,7 @@ try:
     visible(t, 'Replying to the original plan.')
     before_visit = [row.rstrip() for row in t.screen.display[7:-6]]
     actions(t, 'Replying to the original plan.'); t.click_text('Go to replied message')
-    t.expect('Original plan: keep drafts unique and offline.', timeout=5); t.expect('Showing the message')
+    t.expect('Original plan: keep drafts unique and offline.'); t.expect('Showing the message')
 finally: t.close()
 t = Terminal(cols=56, rows=40, config_dir=state, extra_env=env())
 try:
@@ -249,7 +249,7 @@ try:
     commands(t, 'Search or pinned messages'); t.expect('Search this conversation'); t.send('nothing like this')
     t.expect('Search for “nothing like this”'); t.send(b'\r'); t.expect('Searching Telegram…')
     try:
-        t.expect('No messages match “nothing like this”', timeout=5)
+        t.expect('No messages match “nothing like this”')
     except AssertionError as failure:
         # diagnostic for native replay: the demo's emit lines and Harbor's receive/defer/apply lines
         # place the lost reply at emit, receipt or acceptance; no wait is increased
@@ -260,7 +260,7 @@ try:
     assert f'apply search token={tokens[1]} accepted' in trace, trace
     assert f'apply search token={tokens[0]} accepted' not in trace, trace
     tools(t, 'The code word', 'React…'); t.expect('Loading reactions…'); t.send(b'\x1b')
-    tools(t, 'That was the quote', 'React…'); t.expect('🙏', timeout=6); gone(t, '🔥')
+    tools(t, 'That was the quote', 'React…'); t.expect('🙏'); gone(t, '🔥')
     t.click_text('🙏'); t.expect('Reacted 🙏')
     lines = read(requests).splitlines()
     asked = [l.split('msg=')[1] for l in lines if l.startswith('available-reactions')]

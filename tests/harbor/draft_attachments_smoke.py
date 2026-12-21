@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='duet-attach-', dir='/tmp') as directory
     })
 
     def require_open(path, viewer, count):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         lines = []
         while len(lines) < count and time.monotonic() < deadline:
             lines = opens.read_text().splitlines() if opens.exists() else []
@@ -62,12 +62,12 @@ with tempfile.TemporaryDirectory(prefix='duet-attach-', dir='/tmp') as directory
         assert 'Preview attachments' not in terminal.text and not opens.exists()
         # Thumbnails are decoded by ffmpeg; generic hosted builders lack it and show the file glyph.
         if shutil.which('ffmpeg'):
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while '▀' not in terminal.screen.display[y - 2][x:x + 16] and time.monotonic() < deadline:
                 terminal.pump(.05)
             assert '▀' in terminal.screen.display[y - 2][x:x + 16], terminal.text
         else:
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while not any('▧' in row[x:x + 16] for row in terminal.screen.display[y - 4:y]) and time.monotonic() < deadline:
                 terminal.pump(.05)
             assert any('▧' in row[x:x + 16] for row in terminal.screen.display[y - 4:y]), terminal.text

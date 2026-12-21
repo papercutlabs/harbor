@@ -50,7 +50,7 @@ def inspect(terminal, env):
             '--target-pid', str(terminal.pid), '--inspect-ui']
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           env=os.environ | env) as player:
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 15
         while player.poll() is None and time.monotonic() < deadline:
             terminal.pump(.05)
         if player.poll() is None:
@@ -124,7 +124,7 @@ def main():
             terminal.expect('[Image #2]')
             terminal.expect('First middle last')
             click_chip(terminal, '[Image #1]', '[Image #1]')
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while not opened.exists() and time.monotonic() < deadline:
                 terminal.pump(.1)
             preview, mode = opened.read_text().strip().rsplit('|', 1)

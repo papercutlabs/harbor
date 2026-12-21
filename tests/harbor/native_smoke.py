@@ -77,6 +77,11 @@ class HarborStream(pyte.ByteStream):
     csi = dict(pyte.ByteStream.csi, S='scroll_up', T='scroll_down')
     events = pyte.ByteStream.events | {'scroll_up', 'scroll_down'}
 
+# Seconds to wait for something that should happen. It only bounds a failure: a pass goes on the moment the thing
+# shows. On the loaded Studio, Harbor or the check itself has stood still for 3.6 s, so 3 s failed good runs
+# (PCL-2124). Give a shorter limit only where the time is what the check proves, and say so there.
+LIMIT = 15
+
 class Terminal:
     windows = {}  # config folder -> every window opened on it, for the wait in wait_backend_shutdown
     def __init__(self, cols=56, rows=38, config_dir=None, extra_env=None, executable=None, args=None, ready='Ctrl+/'):
@@ -106,7 +111,7 @@ class Terminal:
         os.close(slave)
         os.close(alive)
         self.windows.setdefault(self.config, []).append(self)
-        try: self.expect(ready, timeout=10)
+        try: self.expect(ready)
         except AssertionError as error:
             trace = self.startup_trace(extra_env)
             self.close()
@@ -164,30 +169,30 @@ class Terminal:
         output (Harbor draws at most once per 16 ms). Input that may draw nothing (a delete
         on an empty draft, a click on the caret's own cell) gives up waiting for output after
         `paints` seconds without failing. paints=True is for input that must draw: it fails
-        after 3 s naming the input. An explicit `wait` is a fixed pause for a caller that
+        after LIMIT seconds naming the input. An explicit `wait` is a fixed pause for a caller that
         needs one; none remain except where the effect is not a repaint.
         """
         before = len(self.raw)
         os.write(self.master, data.encode() if isinstance(data, str) else data)
         if wait is not None:
             return self.pump(wait)
-        deadline = time.monotonic() + (3 if paints is True else paints)
+        deadline = time.monotonic() + (LIMIT if paints is True else paints)
         while len(self.raw) == before:
             if time.monotonic() >= deadline:
                 if paints is not True:
                     break
-                raise AssertionError((f'waited 3 s for Harbor to repaint after input {data!r}; nothing was drawn', self.text))
+                raise AssertionError((f'waited {LIMIT} s for Harbor to repaint after input {data!r}; nothing was drawn', self.text))
             self.pump(.01)
         while True:
             seen = len(self.raw)
             self.pump(.02)
             if len(self.raw) == seen:
                 return self.text
-    def expect(self, text, timeout=3):
+    def expect(self, text, timeout=LIMIT):
         end=time.monotonic()+timeout
         while text not in self.text and time.monotonic()<end: self.pump(.1)
         assert text in self.text, f'Missing {text!r}:\n{self.text}'
-    def wait_for(self, predicate, label, timeout=15):
+    def wait_for(self, predicate, label, timeout=LIMIT):
         # Wait for the screen to reach a state, then fail naming it. The deadline only bounds a failure:
         # a pass returns the moment the state shows, however slow or busy the host is.
         end=time.monotonic()+timeout
@@ -195,11 +200,11 @@ class Terminal:
         assert predicate(), f'{label}\n{self.text}'
     def expect_copy(self, read, expected, notice='Copied'):
         # The notice of an earlier copy can still be on screen, so the clipboard itself says when this one is done.
-        end=time.monotonic()+15
+        end=time.monotonic()+LIMIT
         while (held:=read())!=expected and time.monotonic()<end: self.pump(.02)
         assert held==expected, f'Clipboard holds {held!r}, not {expected!r}:\n{self.text}'
         self.expect(notice)
-    def expect_gone(self, text, timeout=3):
+    def expect_gone(self, text, timeout=LIMIT):
         # A command's screen gives way to Harbor's own on return; nothing announces it.
         end=time.monotonic()+timeout
         while text in self.text and time.monotonic()<end: self.pump(.1)
@@ -211,8 +216,8 @@ class Terminal:
     def picker(self, name):
         # Waits for the picker to show and to close; a host running dozens of these at once can take
         # more than 3 s to draw a frame, and the wait returns as soon as the event happens.
-        self.send(b'\x0b');self.expect('Find a conversation',timeout=15);self.send(name);self.send(b'\r')
-        deadline=time.monotonic()+15
+        self.send(b'\x0b');self.expect('Find a conversation');self.send(name);self.send(b'\r')
+        deadline=time.monotonic()+LIMIT
         while 'Find a conversation' in self.text and time.monotonic()<deadline: self.pump(.1)
         assert 'Find a conversation' not in self.text, 'Chat picker did not select its result'
     def click_text(self, text, button=0):
@@ -229,7 +234,7 @@ class Terminal:
         self.click_text(tool)
     def delivered(self, text):
         # Observe the body in history, outside the composer, rather than a success toast.
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + LIMIT
         while time.monotonic() < deadline:
             prompt = next((y for y, line in enumerate(self.screen.display) if '›' in line), self.rows)
             if any(text in line for line in self.screen.display[:max(0, prompt - 1)]):
@@ -287,7 +292,7 @@ class Terminal:
         # After the last window closes, its backend still writes to the config and state folders, and a check that
         # deletes them then fails (PCL-2124). close() waits here for every process those windows started: each holds
         # the write end of its window's pipe, so the read end reports end of file when the last of them has gone.
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + LIMIT
         for window in self.windows.pop(self.config, []):
             left = max(0, deadline - time.monotonic())
             assert select.select([window.ended], [], [], left)[0], f'A process of Harbor window {window.pid} outlived its last window'
@@ -325,7 +330,7 @@ if __name__=='__main__':
         t.picker('Studio');t.picker('Saved Messages');assert t.screen.display[6:15]==saved_screen;check('Reading position survives switching')
         t.picker('Marina');t.expect('Persistent draft');t.send(b'\x15')
         # Use the real mouse-reporting path to select the voice message.
-        t.send(b'\x1b[5~');t.message_tool('Voice · voice.wav','Open / play attachment');t.expect('playing',timeout=5);check('Mouse actions start native voice playback')
+        t.send(b'\x1b[5~');t.message_tool('Voice · voice.wav','Open / play attachment');t.expect('playing');check('Mouse actions start native voice playback')
         t.send(' ');t.expect('paused');t.send(' ');t.expect('playing');check('Playback pauses and resumes in-app')
         t.picker('Studio');check('Switching away stops playback')
         t.picker('Marina');t.send(b'\x1b');t.send('caption')
@@ -389,7 +394,7 @@ if __name__=='__main__':
       try:
         t.picker('Marina');t.wait_for(lambda:'▀' in t.text,'The video thumbnail never drew its half-block cells')
         t.message_tool('▷ morning.mp4','Open / play attachment')
-        result=opener.with_suffix('.json');deadline=time.monotonic()+3
+        result=opener.with_suffix('.json');deadline=time.monotonic()+LIMIT
         while not result.exists() and time.monotonic()<deadline:t.pump(.1)
         # The opener gets the path and the viewer kind (7650beda): a video opens in the default viewer, not Preview.
         assert json.loads(result.read_text())==[str(ROOT/'tests/harbor/fixtures/morning.mp4'),'default']

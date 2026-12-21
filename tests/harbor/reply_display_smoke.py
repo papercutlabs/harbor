@@ -9,7 +9,7 @@ env={'HARBOR_DEMO_RICH':'1','HARBOR_DEMO_REPLIES':'1','HARBOR_DEMO_LONG_REPLY':'
 opaque='32363035373131333630'
 
 def wait(t,predicate,label):
-    end=time.monotonic()+4
+    end=time.monotonic()+15
     while not predicate() and time.monotonic()<end:t.pump(.05)
     assert predicate(),label+'\n'+t.text
 

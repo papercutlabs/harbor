@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-input-latency-') as directory:
         t.close()
         # This test owns the explicit config. The detached demo backend holds this
         # lock until its final writes finish, so temp cleanup cannot race it.
-        end = time.monotonic() + 5
+        end = time.monotonic() + 15
         while True:
             with (config/'session.lock').open() as lock:
                 try:

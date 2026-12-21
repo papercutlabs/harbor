@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
     bridge.chmod(0o700)
     opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "'+str(platform)+'"\nprintf x > "'+str(events)+'"\n');opener.chmod(0o700)
     def wait(path, count):
-        until=time.monotonic()+5
+        until=time.monotonic()+15
         while (not path.exists() or len(path.read_text().splitlines())<count) and time.monotonic()<until:
             if select.select([event],[],[],max(0,until-time.monotonic()))[0]:os.read(event,4096)
         assert path.exists() and len(path.read_text().splitlines())>=count,path

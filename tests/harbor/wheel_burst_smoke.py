@@ -25,7 +25,7 @@ try:
     # must act on that boundary, rather than on an unclamped overshoot.
     started = time.monotonic()
     t.send(down * 200 + up + b'wheel-ended', wait=0)
-    t.expect('wheel-ended', timeout=1)
+    t.expect('wheel-ended')
     elapsed = time.monotonic() - started
     assert notes() == precise, 'one-tick reversal was lost after a down-flick'
     stopped = notes()

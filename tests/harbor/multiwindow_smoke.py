@@ -24,7 +24,7 @@ def backends(config):
     return [line for line in out.splitlines() if '--session-backend' in line and str(config) in line]
 
 
-def wait(predicate, what, timeout=8):
+def wait(predicate, what, timeout=15):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if predicate():
@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         # Backend loss: the window leaves ncurses with a session-ended message and no replay.
         pid = int(backends(config)[0].split()[0])
         os.kill(pid, 9)
-        end = time.monotonic() + 8
+        end = time.monotonic() + 15
         while time.monotonic() < end and 'session ended' not in bytes(b.raw).decode('utf-8', 'replace'):
             b.pump(.1)
         assert 'session ended' in bytes(b.raw).decode('utf-8', 'replace')
@@ -247,7 +247,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         # The prompt can take the terminal before Harbor's first frame, so these windows are ready at the prompt.
         a = Terminal(config_dir=auth_config, extra_env=auth_env, ready='Enter authentication code'); windows.append(a)
         a.send('12345\r', .5)
-        a.expect('Ctrl+/ Commands', timeout=8)
+        a.expect('Ctrl+/ Commands')
         wait(lambda: 'auth read=1 accepted=1' in log.read_text(), 'auth line read by backend')
         pid = int(backends(auth_config)[0].split()[0])
         if Path(f'/proc/{pid}/fd/0').exists():
@@ -264,7 +264,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         signal_config = root / 'sig'
         a = Terminal(config_dir=signal_config, extra_env=env); windows.append(a)
         pid = int(backends(signal_config)[0].split()[0]); os.kill(pid, signal.SIGTERM)
-        end = time.monotonic() + 8
+        end = time.monotonic() + 15
         while time.monotonic() < end and b'session stopped' not in a.raw: a.pump(.1)
         assert b'session stopped' in a.raw, bytes(a.raw)
         wait(lambda: not backends(signal_config), 'backend responds to SIGTERM')
@@ -294,7 +294,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
             wait(lambda: death_log.exists() and 'auth read=0 accepted=0' in death_log.read_text(),
                  'blocked native getline cancelled on lender SIGKILL')
             wait(lambda: not backends(death_config), 'last clients close after sign-in owner dies')
-            end = time.monotonic() + 8
+            end = time.monotonic() + 15
             while time.monotonic() < end and b"sign-in terminal closed" not in b.raw:
                 b.pump(.1)
             assert b"sign-in terminal closed" in b.raw, bytes(b.raw)

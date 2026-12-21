@@ -25,7 +25,7 @@ def opened_urls():
 
 def expect_opened(count, expected):
     # The opener is an asynchronous native child. Wait for its output event, not a scheduler delay.
-    until = time.monotonic() + 5
+    until = time.monotonic() + 15
     while len(opened_urls()) < count + len(expected) and time.monotonic() < until:
         if select.select([event_descriptor], [], [], max(0, until-time.monotonic()))[0]:
             os.read(event_descriptor, 4096)

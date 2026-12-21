@@ -5,7 +5,7 @@ from native_smoke import Terminal
 ROOT=Path(os.environ['HARBOR_PICKER_EVIDENCE']) if os.environ.get('HARBOR_PICKER_EVIDENCE') else None
 EXE=Path(os.environ['HARBOR_EXECUTABLE'])
 class Picker(Terminal):
-    def expect(self,text,timeout=3):
+    def expect(self,text,timeout=15):
         super().expect('Find a conversation' if text=='Ctrl+/' else text,timeout)
 def result(t,path):
     for _ in range(100):

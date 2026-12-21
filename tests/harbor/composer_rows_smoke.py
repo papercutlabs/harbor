@@ -23,7 +23,7 @@ def reset(t, text):
 
 def locate(t, text):
     text = unicodedata.normalize('NFC', text)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while True:
         for y, row in enumerate(t.screen.display):
             row = unicodedata.normalize('NFC', row)
@@ -45,7 +45,7 @@ def expect_cursor(t, expected, context, hidden=False):
     def matches():
         return t.screen.cursor.hidden == hidden and (hidden or
             (t.screen.cursor.x, t.screen.cursor.y) == expected)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while not matches() and time.monotonic() < deadline:
         t.pump(.02)
     assert matches(), (context, expected, (t.screen.cursor.x, t.screen.cursor.y),
@@ -106,7 +106,7 @@ def check_newline_navigation():
                 t.picker('Studio')
                 t.send('\x1b[200~' + source + '\x1b[201~')
                 first = unicodedata.normalize('NFC', source.split('\n', 1)[0].rstrip())
-                deadline = time.monotonic() + 3
+                deadline = time.monotonic() + 15
                 while first not in unicodedata.normalize('NFC', t.text) and time.monotonic() < deadline:
                     t.pump(.02)
                 base_x, base_y = locate(t, first)

@@ -7,7 +7,7 @@ from native_smoke import Terminal
 
 def expect_empty_composer(terminal, chat):
     # The composer repaints in more than one frame; wait for it to be empty before checking.
-    end = time.monotonic() + 3
+    end = time.monotonic() + 15
     while time.monotonic() < end:
         line = terminal.screen.display[terminal.screen.cursor.y]
         if line.strip() == '›' and not terminal.screen.cursor.hidden:

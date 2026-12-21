@@ -18,7 +18,7 @@ def frame(t):
     return None
 
 def wait(t,predicate,description):
-    deadline=time.monotonic()+3
+    deadline=time.monotonic()+15
     while not predicate() and time.monotonic()<deadline:t.pump(.05)
     assert predicate(),description+'\n'+t.text
 
@@ -53,7 +53,7 @@ def body(t,text):
     # The text can already show inside another message's quote, so wait for its own body line.
     t.expect(text)
     main=25 if t.cols>=100 else 0
-    deadline=time.monotonic()+3
+    deadline=time.monotonic()+15
     while True:
         for y,line in enumerate(t.screen.display):
             content=line[main:]
@@ -195,11 +195,11 @@ for cancel in (False,True):
         t.expect('Loading the original message')
         if cancel:
             t.picker('Kleya');t.picker('Doug formatting');t.expect('First received reply.')
-            t.expect('Doug: Older parent',timeout=5)
+            t.expect('Doug: Older parent')
             assert 'Showing the message' not in t.text
             t.send(b'\x0f');assert 'Return to previous position' not in t.text;t.send(b'\x1b')
         else:
-            t.expect('Showing the message',timeout=8);body(t,'Older parent outside the loaded page.')
+            t.expect('Showing the message');body(t,'Older parent outside the loaded page.')
             return_back(t);body(t,'First received reply.')
         t.expect('Pending draft stays')
         print('PASS pending original '+('cancelled on chat switch' if cancel else 'fetched and visited from the quote click'),flush=True)
