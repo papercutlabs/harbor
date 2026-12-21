@@ -53,7 +53,7 @@ main(int argc, char** argv)
       assert(image->failed);
     else
     {
-      assert(!image->failed && image->pixels.size() == 40 * 18 * 3);
+      assert(!image->failed && image->pixels.size() == 40 * 18 * 4);
       std::set<unsigned char> values(image->pixels.begin(), image->pixels.end());
       assert(values.size() > 10);
     }

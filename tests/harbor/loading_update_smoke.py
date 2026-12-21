@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-update-test-') as directory:
         newer = root/'next-harbor'
         newer.symlink_to(release/'bin/harbor')
         os.replace(newer,launcher)
-        t.expect('Harbor 9.0.0 ready',timeout=5)
+        t.expect('Harbor 9.0.0 ready')
         t.click_text('Harbor 9.0.0 ready');t.expect('Update ready')
         assert 'Restart into' not in t.text and 'Your draft and reading' not in t.text
         assert 'Keep using this version' not in t.text

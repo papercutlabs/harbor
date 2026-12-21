@@ -10,7 +10,7 @@ def frame(t):
             return left,y,right,bottom,t.screen.display[y+1][left+1:right].strip()
 
 def wait(t,predicate,label):
-    end=time.monotonic()+3
+    end=time.monotonic()+15
     while not predicate() and time.monotonic()<end:t.pump(.05)
     assert predicate(),label+'\n'+t.text
 

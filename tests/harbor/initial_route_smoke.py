@@ -1,7 +1,8 @@
 """Initial exact Telegram chat/topic belongs only to its new native UI."""
-from native_smoke import Terminal
+from native_smoke import LIMIT, Terminal
 from pathlib import Path
 import os
+import select
 import subprocess
 import tempfile
 
@@ -13,13 +14,13 @@ with tempfile.TemporaryDirectory(prefix='harbor-route-') as directory:
     first=Terminal(cols=90,config_dir=config,extra_env=env)
     second=None
     try:
-        first.picker('Saved Messages');first.send('first private draft')
+        first.picker('Saved Messages');first.expect('Note 35:');first.send('first private draft')
         before=first.text
         second=Terminal(cols=90,config_dir=config,extra_env=env,args=['--open-telegram-chat','12345','--open-telegram-topic','421'])
         second.expect('Routed group > Agent');second.expect('Topic-specific history')
         second.send('second private draft')
         first.pump(.3)
-        assert first.text==before, 'Opening another UI changed the existing window'
+        assert first.text==before, f'Opening another UI changed the existing window\n{before}\n---\n{first.text}'
         owned=subprocess.run(['ps','-eo','pid=,args='],capture_output=True,text=True,check=True).stdout
         assert len([line for line in owned.splitlines() if '--session-backend' in line and str(config) in line])==1
         second.close();second=None
@@ -48,12 +49,16 @@ with tempfile.TemporaryDirectory(prefix='harbor-route-') as directory:
     try:
         negative.expect('Routed group > Doug');negative.expect('A different topic')
     finally:negative.close()
+    # A missing profile is refused by the backend this command starts, which still writes here for a moment, so the
+    # folder is deleted only when nothing holds the pipe any more.
+    ended,alive=os.pipe()
     for args in [ ['--open-telegram-chat','0'], ['--open-telegram-chat','9223372036854775808'],
                   ['--open-telegram-chat','1x'], ['--open-telegram-topic','421'],
                   ['--open-telegram-chat','12345','--open-telegram-topic','0'],
                   ['--open-telegram-chat','12345','--open-telegram-topic','2147483648'],
                   ['--open-telegram-chat','12345','--open-profile','missing'] ]:
-        result=subprocess.run([exe,'--demo','-d',str(config),*args],env={**os.environ,**env},capture_output=True,text=True,timeout=8)
+        result=subprocess.run([exe,'--demo','-d',str(config),*args],env={**os.environ,**env},capture_output=True,text=True,timeout=30,pass_fds=(alive,))
         assert result.returncode!=0, args
         assert 'No other conversation was opened.' in result.stderr or '--open-' in result.stderr, (args,result.stderr)
+    os.close(alive);assert select.select([ended],[],[],LIMIT)[0],'The refused command left its backend running'
 print('PASS exact initial chat/topic, profile refusal, one backend, independent windows/drafts, visible unavailable route and manual recovery')

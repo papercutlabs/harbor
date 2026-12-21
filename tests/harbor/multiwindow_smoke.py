@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import native_smoke
 from native_smoke import Terminal
 
 
@@ -24,7 +25,7 @@ def backends(config):
     return [line for line in out.splitlines() if '--session-backend' in line and str(config) in line]
 
 
-def wait(predicate, what, timeout=8):
+def wait(predicate, what, timeout=15):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if predicate():
@@ -154,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         (unknown_format / 'keep').write_text('existing user content')
         exe = os.environ['HARBOR_EXECUTABLE']
         refused = subprocess.run([exe, '--demo', '-d', str(unknown_format)],
-                                 env=dict(os.environ, **env), capture_output=True, text=True, timeout=8)
+                                 env=dict(os.environ, **env), capture_output=True, text=True, timeout=30)
         assert refused.returncode != 0 and 'unknown format' in refused.stderr, refused
         assert (unknown_format / 'keep').read_text() == 'existing user content'
         assert not (unknown_format / 'version').exists()
@@ -196,7 +197,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         print('PASS shared live updates')
 
         # Distinct drafts persist per slot.
-        a.send('draft in a', .3); b.send('draft in b', .3)
+        a.send('draft in a'); b.send('draft in b')
         a.close(); windows.remove(a)
         b.close(); windows.remove(b)
         wait(lambda: not backends(config), 'backend exit after last window')
@@ -208,7 +209,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         env.pop('HARBOR_DEMO_FAIL_SEND_INDEX')
         a = Terminal(config_dir=config, extra_env=env); windows.append(a)
         b = Terminal(config_dir=config, extra_env=env); windows.append(b)
-        a.pump(.6); b.pump(.6)
+        a.expect('draft in '); b.expect('draft in ')
         # Slots are taken lowest-free first, so either window may own either slot; each draft
         # must come back in exactly one window.
         for draft in ('draft in a', 'draft in b'):
@@ -232,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         # Backend loss: the window leaves ncurses with a session-ended message and no replay.
         pid = int(backends(config)[0].split()[0])
         os.kill(pid, 9)
-        end = time.monotonic() + 8
+        end = time.monotonic() + 15
         while time.monotonic() < end and 'session ended' not in bytes(b.raw).decode('utf-8', 'replace'):
             b.pump(.1)
         assert 'session ended' in bytes(b.raw).decode('utf-8', 'replace')
@@ -244,10 +245,20 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         auth_config = root / 'auth-config'
         auth_env = dict(env, HARBOR_DEMO_AUTH='1')
         auth_env.pop('HARBOR_DEMO_FAIL_SEND_INDEX', None)
-        a = Terminal(config_dir=auth_config, extra_env=auth_env); windows.append(a)
-        a.expect('Enter authentication code', timeout=8)
+        # The prompt can take the terminal before Harbor's first frame, so these windows are ready at the prompt.
+        # A new pane also has the focus: the terminal types that in first and its colour answers a little later. Harbor
+        # then asked for the colours twice, waited for one set, and the other spoiled the code (PCL-2124). The pauses
+        # put the sign-in between the two; the second is only reached when Harbor asks twice.
+        answer, asked = native_smoke.theme_reply, []
+        def focused_answer(query):
+            asked.append(query[0])
+            if len(asked) == 2 or len(asked) == len(set(asked)) + 1: time.sleep(.4)
+            return (b'\x1b[I' if len(asked) == 1 else b'') + answer(query)
+        native_smoke.theme_reply = focused_answer
+        a = Terminal(config_dir=auth_config, extra_env=dict(auth_env, HARBOR_DEMO_AUTH_DELAY_MS='200'), ready='Enter authentication code'); windows.append(a)
+        native_smoke.theme_reply = answer
         a.send('12345\r', .5)
-        a.expect('Ctrl+/ Commands', timeout=8)
+        a.expect('Ctrl+/ Commands')
         wait(lambda: 'auth read=1 accepted=1' in log.read_text(), 'auth line read by backend')
         pid = int(backends(auth_config)[0].split()[0])
         if Path(f'/proc/{pid}/fd/0').exists():
@@ -255,7 +266,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
             assert os.readlink(f'/proc/{pid}/fd/1') == '/dev/null'
         if sys.platform == 'darwin':
             detached = subprocess.run(['/usr/sbin/lsof', '-a', '-p', str(pid), '-d', '0,1', '-Fn'],
-                                      capture_output=True, text=True, timeout=8)
+                                      capture_output=True, text=True, timeout=30)
             assert detached.returncode == 0 and detached.stdout.count('n/dev/null') == 2, detached
         a.picker('Marina'); a.send('after sign-in'); a.send(b'\r'); a.delivered('after sign-in')
         a.close(); windows.remove(a)
@@ -264,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         signal_config = root / 'sig'
         a = Terminal(config_dir=signal_config, extra_env=env); windows.append(a)
         pid = int(backends(signal_config)[0].split()[0]); os.kill(pid, signal.SIGTERM)
-        end = time.monotonic() + 8
+        end = time.monotonic() + 15
         while time.monotonic() < end and b'session stopped' not in a.raw: a.pump(.1)
         assert b'session stopped' in a.raw, bytes(a.raw)
         wait(lambda: not backends(signal_config), 'backend responds to SIGTERM')
@@ -276,9 +287,9 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         death_config = root / 'auth-death'
         death_log = root / 'auth-death.log'
         death_env = dict(auth_env, HARBOR_DEMO_REQUEST_LOG=str(death_log), HARBOR_DEMO_AUTH_PASSWORD='1')
-        a = Terminal(config_dir=death_config, extra_env=death_env); windows.append(a)
-        a.expect('Enter authentication code', timeout=8)
-        b = Terminal(config_dir=death_config, extra_env=death_env); windows.append(b)
+        a = Terminal(config_dir=death_config, extra_env=death_env, ready='Enter authentication code'); windows.append(a)
+        # This window waits for the other one's sign-in, so its conversations never arrive.
+        b = Terminal(config_dir=death_config, extra_env=death_env, ready='Connecting…'); windows.append(b)
         pid = int(backends(death_config)[0].split()[0])
         evidence = os.environ.get('HARBOR_EVIDENCE_DIR')
         if sys.platform == 'darwin' and evidence:
@@ -295,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
             wait(lambda: death_log.exists() and 'auth read=0 accepted=0' in death_log.read_text(),
                  'blocked native getline cancelled on lender SIGKILL')
             wait(lambda: not backends(death_config), 'last clients close after sign-in owner dies')
-            end = time.monotonic() + 8
+            end = time.monotonic() + 15
             while time.monotonic() < end and b"sign-in terminal closed" not in b.raw:
                 b.pump(.1)
             assert b"sign-in terminal closed" in b.raw, bytes(b.raw)

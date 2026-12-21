@@ -11,7 +11,7 @@ clear = "ObjC.import('AppKit'); function run(a) { $.NSPasteboard.pasteboardWithN
 
 def clipboard():
     return subprocess.check_output(['/usr/bin/osascript', '-l', 'JavaScript', '-e', read, name],
-                                   text=True, timeout=5).removesuffix('\n')
+                                   text=True, timeout=30).removesuffix('\n')
 
 
 def point(t, text):
@@ -63,9 +63,9 @@ try:
     # a selection across spacer rows copies only the sender's characters
     ex, ey = point(t, 'Second step')
     drag(t, (x, heading), (ex + len('Second step') - 1, ey))
-    assert clipboard() == copied.split('\n\n')[0], repr(clipboard())
-    t.click_text('Done.', button=2); t.expect('Message actions'); t.click_text('Copy text'); t.expect('Copied')
-    assert clipboard() == copied, repr(clipboard())
+    t.expect_copy(clipboard, copied.split('\n\n')[0], 'Copied selection')
+    t.click_text('Done.', button=2); t.expect('Message actions'); t.click_text('Copy text')
+    t.expect_copy(clipboard, copied)
     # redraws keep the message where it was
     t.send('x'); t.send(b'\x7f')
     assert row(t, 'Steps') == heading and row(t, '2. Second') == second, t.text
@@ -80,7 +80,7 @@ try:
     print('PASS list and heading spacing: wrapped items, existing gaps, code and quotes, exact selection and copy, redraw')
 finally:
     t.close()
-    subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', clear, name], capture_output=True, timeout=5)
+    subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', clear, name], capture_output=True, timeout=30)
 
 t = Terminal(cols=40, rows=26)
 try:

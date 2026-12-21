@@ -105,7 +105,8 @@ inline void Event(const std::string& name, Fields fields = {}) noexcept
       int fd = Open(s.path);
       if (fd >= 0)
       {
-        // Never wait for another writer. Rotation is metadata-only, independent of native locks.
+        // Never wait for another writer. The lock only picks who rotates: an append is one write, so a row goes in
+        // whether or not the log is busy. Rows used to be dropped then, when several processes start (PCL-2124).
         if (flock(fd, LOCK_EX | LOCK_NB) == 0)
         {
           struct stat st = {};
@@ -114,9 +115,8 @@ inline void Event(const std::string& name, Fields fields = {}) noexcept
             if (rename(s.path.c_str(), (s.path + ".1").c_str()) == 0)
             { close(fd); fd = Open(s.path); }
           }
-          if (fd >= 0) (void)!write(fd, line.data(), line.size());
         }
-        if (fd >= 0) close(fd);
+        if (fd >= 0) { (void)!write(fd, line.data(), line.size()); close(fd); }
       }
     }
   }

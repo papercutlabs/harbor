@@ -17,7 +17,7 @@ class WaitingWindow(Terminal):
         self.awaiting=True
         super().__init__(**arguments)
         self.awaiting=False
-    def expect(self, needle, timeout=10):
+    def expect(self, needle, timeout=15):
         return super().expect('Updating Harbor: waiting' if self.awaiting and needle=='Ctrl+/' else needle,timeout)
 
 def identity(config):
@@ -59,7 +59,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-generation-') as directory:
         print('PASS exact live old generation blocks; its exit releases the waiter; replacement generation and legacy bootstrap accept an aliased socket; other UI/drafts retained',flush=True)
     finally:
         for window in reversed(windows):window.close()
-        if windows:windows[-1].wait_backend_shutdown()
     if legacy:
         config=home/'legacy';windows=[]
         try:
@@ -74,6 +73,5 @@ with tempfile.TemporaryDirectory(prefix='harbor-generation-') as directory:
             print('PASS actual legacy backend remains usable and blocks replacement until its last UI exits; new window restores its draft',flush=True)
         finally:
             for window in reversed(windows):window.close()
-            if windows:windows[-1].wait_backend_shutdown()
     else:print('SKIP actual legacy binary bootstrap: HARBOR_LEGACY_EXECUTABLE not supplied; deterministic legacy-format alias exercised above',flush=True)
 print('RESTART_GENERATION_RECEIPTS '+json.dumps(receipts),flush=True)

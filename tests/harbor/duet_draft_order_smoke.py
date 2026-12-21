@@ -38,5 +38,4 @@ with tempfile.TemporaryDirectory(prefix='harbor-duet-drafts-', dir='/tmp') as te
     finally:
         doug.close()
         if walk: walk.close()
-        doug.wait_backend_shutdown()
 print('PASS Duet chats reopened in the other order each restored their own draft')

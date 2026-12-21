@@ -34,11 +34,15 @@ if lane and lane not in inventory["lanes"]:
     sys.exit("Unknown HARBOR_CHECK_LANE; use the declared inventory")
 native = {"format": "harbor-format-test", "producer": "harbor-richtext-producer-test",
           "cache": "harbor-cache-richtext-test", "media": "harbor-media-test",
-          "session": "harbor-session-test", "inline_buttons": "harbor-buttons-test"}
+          "session": "harbor-session-test", "inline_buttons": "harbor-buttons-test",
+          "duet_slot_state": "harbor-slotstate-test"}
 lanes = [lane] if lane else list(inventory["lanes"])
 env = dict(os.environ, HARBOR_EXECUTABLE=str(build / "bin/harbor"),
            HARBOR_TRACE_PROBE=str(build / "bin/harbor-trace-probe"))
 
+
+# Seconds before a lane is stopped as hung. It only bounds a failure.
+LANE_LIMIT = 240
 
 def describe(path):
     if not path.exists():
@@ -85,7 +89,7 @@ for name in lanes:
         for script in scripts[:-1]:
             argv = [python, script]
             print("RUN", name, repr(argv), flush=True)
-            result = subprocess.run(argv, cwd=cwd, env=env, timeout=240)
+            result = subprocess.run(argv, cwd=cwd, env=env, timeout=LANE_LIMIT)
             if result.returncode:
                 sys.exit(result.returncode)
         argv = [python, scripts[-1]]
@@ -93,9 +97,9 @@ for name in lanes:
     if name == "media":
         with tempfile.TemporaryDirectory(prefix="harbor-media-check-") as directory:
             result = subprocess.run(argv + [directory, str(root / "tests/harbor/fixtures")],
-                                    cwd=cwd, env=dict(env, HARBOR_TEST_MUTE="1"), timeout=240)
+                                    cwd=cwd, env=dict(env, HARBOR_TEST_MUTE="1"), timeout=LANE_LIMIT)
     else:
-        result = subprocess.run(argv, cwd=cwd, env=env, timeout=240)
+        result = subprocess.run(argv, cwd=cwd, env=env, timeout=LANE_LIMIT)
     if result.returncode:
         sys.exit(result.returncode)
     print("PASS", name, flush=True)

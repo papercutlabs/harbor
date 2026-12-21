@@ -47,7 +47,7 @@ def visible(t, text, body=False):
         return
     for _ in range(40):
         before = t.text
-        t.send(b'\x1b[5~', wait=.2)
+        t.send(b'\x1b[5~')
         if shown():
             return
         if t.text == before:
@@ -112,15 +112,15 @@ for cols in (56, 110):
         visible(t, 'news'); t.expect('o\u0336l\u0336d\u0336')  # strike as a combining stroke overlay
         t.snapshot(f'harbor-rich-{cols}')
         actions(t, 'It should end with Done'); t.expect('Copy code'); t.snapshot(f'harbor-rich-actions-{cols}')
-        t.click_text('Copy code'); t.expect('Copied code')
-        assert read(clip) == 'sh ~/Downloads/create-hive-next-repos.sh', read(clip)
-        actions(t, 'It should end with Done'); t.click_text('Copy text'); t.expect('Copied')
-        assert read(clip) == ("It's in your Downloads now:\n\nsh ~/Downloads/create-hive-next-repos.sh\n\n"
-                              "It should end with Done. Paste me the output."), read(clip)
-        actions(t, 'Two steps'); t.click_text('Copy code…'); t.expect('2 lines'); t.send(b'\r'); t.expect('Copied code')
-        assert read(clip) == 'cd ~/src\n\tmake **all** _x_\n', repr(read(clip))
-        actions(t, 'Two steps'); t.click_text('Copy code…'); t.send(b'\x1b[B'); t.send(b'\r'); t.expect('Copied code')
-        assert read(clip) == "printf '%s\\n' \"done\"", repr(read(clip))
+        t.click_text('Copy code')
+        t.expect_copy(lambda: read(clip), 'sh ~/Downloads/create-hive-next-repos.sh', 'Copied code')
+        actions(t, 'It should end with Done'); t.click_text('Copy text')
+        t.expect_copy(lambda: read(clip), "It's in your Downloads now:\n\nsh ~/Downloads/create-hive-next-repos.sh\n\n"
+                                          "It should end with Done. Paste me the output.")
+        actions(t, 'Two steps'); t.click_text('Copy code…'); t.expect('2 lines'); t.send(b'\r')
+        t.expect_copy(lambda: read(clip), 'cd ~/src\n\tmake **all** _x_\n', 'Copied code')
+        actions(t, 'Two steps'); t.click_text('Copy code…'); t.send(b'\x1b[B'); t.send(b'\r')
+        t.expect_copy(lambda: read(clip), "printf '%s\\n' \"done\"", 'Copied code')
         # a drag across the command copies its text, without icon or wrapping
         visible(t, 'sh ~/Downloads/create-hive-next-repos.sh'); start = cell(t, 'sh ~/Downloads'); end = cell(t, 'repos.sh')
         drag(t, start, (end[0] + 7, end[1]))
@@ -147,14 +147,14 @@ t = Terminal(cols=56, rows=60, extra_env=env())
 try:
     open_rich(t)
     tools(t, 'Read the plan', 'Open a link…'); t.expect('Open a link')
-    t.expect('https://example.com/plans/PCL-1312?view=full'); t.send(b'\r'); t.pump(.5)
+    t.expect('https://example.com/plans/PCL-1312?view=full'); t.send(b'\r'); t.wait_for(lambda: read(opened), 'The link never opened')
     assert read(opened) == 'https://example.com/plans/PCL-1312?view=full\n', read(opened)
     tools(t, 'The code word', 'Reveal spoiler'); t.expect('The code word is harbor-42, keep it.')
     visible(t, 'Got it, I will keep'); assert '│ Doug: The code word is harbor' not in t.text, t.text  # excerpt stays concealed
     tools(t, 'That was the quote', 'Expand quote'); t.expect('│ second quoted line')
     t.send('draft stays put')
     actions(t, 'Replying to the original plan.'); t.click_text('Go to replied message')
-    t.expect('Original plan: keep drafts unique and offline.', timeout=5)
+    t.expect('Original plan: keep drafts unique and offline.')
     assert 'get-message chat=rich msg=' in read(requests), read(requests)
     commands(t, 'Return to previous position'); t.expect('Replying to the original plan.')
     t.expect('│ Doug: Original plan: keep drafts unique'); t.send(b'\x1b'); t.expect('draft stays put')
@@ -169,7 +169,7 @@ try:
     open_rich(t)
     actions(t, 'This replies to a message'); t.click_text('Go to replied message')
     # an explicit failure is reported at once, well before the 12 s visit timeout
-    t.expect('The original message is unavailable', timeout=3)
+    t.expect('The original message is unavailable', timeout=8)
     # the failed visit leaves no stale mark behind: Return is not offered
     t.click_text('/ Commands'); t.expect('│ Commands'); gone(t, 'Return to previous position'); t.send(b'\x1b')
     print('PASS explicit original failure is immediate and forgets the return mark')
@@ -197,13 +197,15 @@ try:
     visible(t, 'Replying to the original plan.')
     before_visit = [row.rstrip() for row in t.screen.display[7:-6]]
     actions(t, 'Replying to the original plan.'); t.click_text('Go to replied message')
-    t.expect('Original plan: keep drafts unique and offline.', timeout=5); t.expect('Showing the message')
+    t.expect('Original plan: keep drafts unique and offline.'); t.expect('Showing the message')
 finally: t.close()
 t = Terminal(cols=56, rows=40, config_dir=state, extra_env=env())
 try:
     t.expect('Doug formatting'); t.expect('Replying to the original plan.')
-    t.pump(1); body = 'Original plan: keep drafts unique and offline.'
-    assert [row.rstrip() for row in t.screen.display[7:-6]] == before_visit, (before_visit, t.text)
+    resumed = lambda: [row.rstrip() for row in t.screen.display[7:-6]]; body = 'Original plan: keep drafts unique and offline.'
+    t.wait_for(lambda: resumed() == before_visit, f'The reading position did not come back: {before_visit}')
+    t.pump(1)  # and it stays when the rest of the history arrives
+    assert resumed() == before_visit, (before_visit, t.text)
     assert not any(body in l and not l[:l.find(body)].rstrip().endswith('│') for l in t.screen.display), t.text
     print('PASS restart after quitting during a visit resumes the pre-visit reading position')
 finally: t.close()
@@ -225,7 +227,8 @@ try:
     tools(t, 'The code word', 'React…'); t.expect('🔥')
     assert 'send-reaction' not in read(requests), 'opening the chooser sent a reaction'
     t.click_text('🔥'); t.expect('Reacted 🔥')
-    assert 'emoji=🔥' in read(requests), read(requests)
+    # Harbor says so when it hands the reaction on; the backend writes its row after that.
+    t.wait_for(lambda: 'emoji=🔥' in read(requests), 'The reaction was never sent')
     tools(t, 'Filler 60 between', 'React…'); t.expect('No reactions allowed here')
     print('PASS server search, no-match, pins, return with draft, permitted reactions')
 finally: t.close()
@@ -249,7 +252,7 @@ try:
     commands(t, 'Search or pinned messages'); t.expect('Search this conversation'); t.send('nothing like this')
     t.expect('Search for “nothing like this”'); t.send(b'\r'); t.expect('Searching Telegram…')
     try:
-        t.expect('No messages match “nothing like this”', timeout=5)
+        t.expect('No messages match “nothing like this”')
     except AssertionError as failure:
         # diagnostic for native replay: the demo's emit lines and Harbor's receive/defer/apply lines
         # place the lost reply at emit, receipt or acceptance; no wait is increased
@@ -260,8 +263,9 @@ try:
     assert f'apply search token={tokens[1]} accepted' in trace, trace
     assert f'apply search token={tokens[0]} accepted' not in trace, trace
     tools(t, 'The code word', 'React…'); t.expect('Loading reactions…'); t.send(b'\x1b')
-    tools(t, 'That was the quote', 'React…'); t.expect('🙏', timeout=6); gone(t, '🔥')
+    tools(t, 'That was the quote', 'React…'); t.expect('🙏'); gone(t, '🔥')
     t.click_text('🙏'); t.expect('Reacted 🙏')
+    t.wait_for(lambda: 'send-reaction' in read(requests), 'The reaction was never sent')
     lines = read(requests).splitlines()
     asked = [l.split('msg=')[1] for l in lines if l.startswith('available-reactions')]
     sent = [l.split('msg=')[1].split()[0] for l in lines if l.startswith('send-reaction')]

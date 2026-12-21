@@ -5,13 +5,11 @@ from native_smoke import Terminal
 ROOT=Path(os.environ['HARBOR_PICKER_EVIDENCE']) if os.environ.get('HARBOR_PICKER_EVIDENCE') else None
 EXE=Path(os.environ['HARBOR_EXECUTABLE'])
 class Picker(Terminal):
-    def expect(self,text,timeout=3):
+    def expect(self,text,timeout=15):
         super().expect('Find a conversation' if text=='Ctrl+/' else text,timeout)
 def result(t,path):
-    for _ in range(100):
-        if path.exists():return json.loads(path.read_text())
-        t.pump(.02)
-    raise AssertionError('No completed CLI result: '+t.text)
+    t.wait_for(lambda:path.exists() and path.read_text(),'No completed CLI result')
+    return json.loads(path.read_text())
 checks=[]
 def passed(s):checks.append(s);print('PASS',s,flush=True)
 with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
@@ -69,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
         out=base/'context-result.json'
         t=Picker(cols=76,rows=30,config_dir=config,executable=EXE,extra_env=env,args=['--picker','--picker-result',str(out),'--picker-context',str(context)])
         try:
-            t.send('Doug');t.send(b'\r');t.expect('Pane assignments unavailable')
+            t.send('Doug');t.expect('Papercut Labs > Doug');t.send(b'\r');t.expect('Pane assignments unavailable')
             t.send('1');assert not out.exists()
             context.write_text('pcl.duet.picker.context.v1\nready\t1\nslots\t1,2\n')
             t.send('2');assert result(t,out)['slot']==2
@@ -77,10 +75,10 @@ with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
         finally:t.close()
         t=Picker(cols=76,rows=30,config_dir=config,executable=EXE,extra_env=env,args=['--picker'])
         try:
-            t.send('Org Walk');t.send(b'\r');t.expect('Open conversation');t.send(b'\r');t.expect('Ownership changes when')
+            t.send('Org Walk');t.expect('Papercut Labs > Org Walk');t.send(b'\r');t.expect('Open conversation');t.send(b'\r');t.expect('Ownership changes when')
             assert 'Find a conversation' not in t.text
             passed('Direct --picker opens actual conversation in same CLI')
         finally:t.close()
     finally:
-        owner.close();owner.wait_backend_shutdown()
+        owner.close()
 if ROOT:(ROOT/'cli-proof-result.json').write_text(json.dumps({'checks':checks,'executable':str(EXE),'passed':len(checks)},indent=2)+'\n')

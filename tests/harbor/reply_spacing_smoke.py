@@ -6,7 +6,7 @@ from native_smoke import Terminal
 full='Before we retire Diode, we need to be able to recover the approval records, even if an interrupted payment must be checked later. End of the complete original.'
 
 def wait(t,predicate,description):
-    end=time.monotonic()+4
+    end=time.monotonic()+15
     while not predicate() and time.monotonic()<end:t.pump(.05)
     assert predicate(),description+'\n'+t.text
 

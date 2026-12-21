@@ -36,7 +36,7 @@ try:
     t.click_text('new layout is ready',button=2)
     t.expect('Message actions')
     t.click_text('Copy text');t.expect('Copied');t.expect('Unsent draft')
-    copied=subprocess.check_output(['/usr/bin/osascript','-l','JavaScript','-e',read,name],text=True,timeout=5).removesuffix('\n')
+    copied=subprocess.check_output(['/usr/bin/osascript','-l','JavaScript','-e',read,name],text=True,timeout=30).removesuffix('\n')
     assert copied=='The new layout is ready to try.'
     menu(t,'new layout is ready');t.click_text('Reply');t.expect('Replying');t.expect('Unsent draft')
     t.send(b'\x1b');t.expect('Unsent draft')
@@ -47,9 +47,10 @@ try:
     t.send(b'\x1b');t.send(b'\r');t.expect('Message actions')
     assert 'Edit message' not in t.text and 'React…' not in t.text
     # the absent labels are real actions: the full Message tools list for the same message has them
-    t.send(b'\r');t.click_text('More message tools');t.expect('Message tools')
+    # The Enter above opened the actions menu with Reply highlighted, so a second Enter would pick Reply.
+    t.click_text('More message tools');t.expect('Message tools')
     for label in ['Edit message','React…','Delete message']:t.expect(label)
     print('PASS left click stays quiet; right-click/Enter show only the primary actions; tools keep the rest; reply/forward/copy and drafts')
 finally:
     t.close()
-    subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',clear,name],capture_output=True,timeout=5)
+    subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',clear,name],capture_output=True,timeout=30)

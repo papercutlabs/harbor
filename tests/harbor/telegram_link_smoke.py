@@ -1,5 +1,5 @@
 """Exact message targets through the shared native control, preserving independent drafts."""
-from native_smoke import Terminal
+from native_smoke import Terminal, answered
 from pathlib import Path
 import os, subprocess, tempfile, time
 exe = os.environ['HARBOR_EXECUTABLE']
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='duet-links-') as directory:
         # after send the screen can still be mid-load, and a later redraw of the same state is not a change.
         second.expect('A different topic with separate history'); second.send('second draft untouched')
         second.expect('second draft untouched'); before = second.text
-        result = command('--inspect-ui','--target-surface','LINK-FIRST')
+        result = answered(lambda: command('--inspect-ui','--target-surface','LINK-FIRST'))
         assert result[0] == 0, result
         fields = result[1].strip().split('\t')
         assert fields[1] == str(first.pid) and fields[2] == 'LINK-FIRST', fields
@@ -54,4 +54,3 @@ with tempfile.TemporaryDirectory(prefix='duet-links-') as directory:
     finally:
         if second: second.close()
         first.close()
-        first.wait_backend_shutdown()

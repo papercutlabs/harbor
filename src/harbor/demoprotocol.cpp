@@ -438,7 +438,8 @@ HarborDemo::Login()
   {
     // Offline stand-in for TDLib's terminal sign-in: take control through the handler exactly as
     // TgChat does, prompt on stdout, read one line from stdin, release. Only the fixed nonsecret
-    // demo code is accepted; the typed text itself is never recorded.
+    // demo code is accepted; the typed text itself is never recorded. Telegram asks some time after the window opens.
+    std::this_thread::sleep_for(std::chrono::milliseconds(DelayMs("HARBOR_DEMO_AUTH_DELAY_MS")));
     auto take = std::make_shared<ProtocolUiControlNotify>(m_Id);
     take->isTakeControl = true;
     Emit(take);
@@ -504,14 +505,20 @@ HarborDemo::Login()
       }
     });
   }
-  if (const char* delay = getenv("HARBOR_DEMO_INCOMING_DELAY_MS"))
+  // HARBOR_DEMO_INCOMING_AFTER_FILE=<path> starts the incoming messages when that file exists, for a
+  // check that must be ready first however slow the host is; HARBOR_DEMO_INCOMING_DELAY_MS starts them
+  // after a fixed time, and the file takes its place when both are set.
+  const char* delay = getenv("HARBOR_DEMO_INCOMING_DELAY_MS");
+  const char* afterFile = getenv("HARBOR_DEMO_INCOMING_AFTER_FILE");
+  if (delay || afterFile)
   {
-    const int milliseconds = std::max(0, std::min(10000, atoi(delay)));
+    const int milliseconds = delay ? std::max(0, std::min(10000, atoi(delay))) : 0;
+    const std::string trigger = afterFile ? afterFile : "";
     m_LiveThread = std::thread(
-      [this, milliseconds]
+      [this, milliseconds, trigger]
       {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
-        while (std::chrono::steady_clock::now() < deadline && !m_Stopping)
+        while (!m_Stopping && (trigger.empty() ? std::chrono::steady_clock::now() < deadline : !std::ifstream(trigger).good()))
           std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if (m_Stopping)
           return;

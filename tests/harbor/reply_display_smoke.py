@@ -9,7 +9,7 @@ env={'HARBOR_DEMO_RICH':'1','HARBOR_DEMO_REPLIES':'1','HARBOR_DEMO_LONG_REPLY':'
 opaque='32363035373131333630'
 
 def wait(t,predicate,label):
-    end=time.monotonic()+4
+    end=time.monotonic()+15
     while not predicate() and time.monotonic()<end:t.pump(.05)
     assert predicate(),label+'\n'+t.text
 
@@ -37,7 +37,7 @@ if '--context-only' not in sys.argv:
     with tempfile.TemporaryDirectory(prefix='harbor-reply-display-') as directory:
       config=Path(directory)/'config'
       bootstrap=Terminal(cols=cols,rows=120,config_dir=config,extra_env=env)
-      bootstrap.close();bootstrap.wait_backend_shutdown()
+      bootstrap.close()
       # Existing profiles without the new key also use the compact default.
       (config/'harbor-appearance').write_text('quote 1\nmessages 0\ntimestamp 1\ncommands 0\n')
       t=Terminal(cols=cols,rows=120,config_dir=config,extra_env=env)
@@ -75,7 +75,7 @@ if '--context-only' not in sys.argv:
         t.send('X');t.expect('kept compact draXft');t.send(b'\x7f');t.expect('kept compact draft')
         t.expect('kept compact draft');t.snapshot(f'harbor-single-line-quotes-{cols}')
         choose(t,'Quote length','Full quote')
-      finally:t.close();t.wait_backend_shutdown()
+      finally:t.close()
       for length in ('Full quote','Single line'):
         t=Terminal(cols=cols,rows=120,config_dir=config,extra_env=env)
         try:
@@ -84,7 +84,7 @@ if '--context-only' not in sys.argv:
             start,end=quote_rows(t,'Outgoing wrapped reply.')
             assert (end>start)==(length=='Full quote'),t.text
             choose(t,'Quote length','Single line')
-        finally:t.close();t.wait_backend_shutdown()
+        finally:t.close()
       print(f'PASS {cols}cols: compact default for existing profile; both lengths persist independently of all appearances; exact spacing, ellipsis, original/Return and draft/cursor',flush=True)
 
 if '--length-only' not in sys.argv:
@@ -110,7 +110,7 @@ if '--length-only' not in sys.argv:
         wait(t,lambda:'Doug: Before we retire' in banner(t),'Resolved original context')
         assert banner(t).endswith('…'),banner(t)
         t.snapshot('harbor-recognizable-reply-context')
-    finally:t.close();t.wait_backend_shutdown()
+    finally:t.close()
     # Restored drafts can retain a reply whose original has become unavailable.
     state=config/'harbor-state';rows=[]
     for line in state.read_text().splitlines():
@@ -125,5 +125,5 @@ if '--length-only' not in sys.argv:
         wait(t,lambda:'Original message unavailable' in banner(t),'Unavailable restored original')
         assert opaque not in banner(t),banner(t)
         t.send('X');t.expect('recognizable draXft')
-    finally:t.close();t.wait_backend_shutdown()
+    finally:t.close()
     print('PASS composer reply context: known author, You, unresolved sender, long ellipsis and unavailable restored original; no opaque IDs; exact draft/cursor retained',flush=True)

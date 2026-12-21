@@ -1,7 +1,7 @@
 """Native message clicks reach the Duet bridge; declined actions retain the platform opener."""
 from native_smoke import Terminal
 from pathlib import Path
-import json, os, select, sys, tempfile, time
+import json, os, select, subprocess, sys, tempfile, time
 
 with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
     root=Path(directory)
@@ -9,9 +9,12 @@ with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
     bridge=root/'bridge'; requests=root/'requests'; platform=root/'platform'; opener=root/'opener'
     bridge.write_text('#!'+sys.executable+'\nimport json,sys\np=json.loads(sys.argv[3])\nwith open('+repr(str(requests))+',"a") as f:f.write(json.dumps([sys.argv[1:3],p])+"\\n")\nprint(json.dumps({"accepted":"/c/" in p["url"]}))\nwith open('+repr(str(events))+',"w") as f:f.write("x")\n')
     bridge.chmod(0o700)
+    # macOS checks a new program the first time it runs, up to 5 s on a busy machine. Harbor gives the
+    # link program 5 s, and Duet's is never new, so take that first run here. Without a request it only exits.
+    subprocess.run([bridge],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "'+str(platform)+'"\nprintf x > "'+str(events)+'"\n');opener.chmod(0o700)
     def wait(path, count):
-        until=time.monotonic()+5
+        until=time.monotonic()+15
         while (not path.exists() or len(path.read_text().splitlines())<count) and time.monotonic()<until:
             if select.select([event],[],[],max(0,until-time.monotonic()))[0]:os.read(event,4096)
         assert path.exists() and len(path.read_text().splitlines())>=count,path
@@ -25,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
                 assert rows[-1]==[['rpc','duet.open-link'],{'url':url,'surface_id':'CLICK-SOURCE'}],rows
                 if index:wait(platform,index)
                 else:assert not platform.exists(),'accepted route also opened externally'
-            finally:t.close();t.wait_backend_shutdown()
+            finally:t.close()
         assert platform.read_text().splitlines()==urls[1:]
     finally:os.close(event)
 print('PASS ordinary message-link click bridge, source identity, accepted route once, proxy and share actions use their existing platform opener')

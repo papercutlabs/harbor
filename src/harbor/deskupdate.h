@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -12,6 +13,12 @@
 namespace HarborDeskUpdate
 {
 constexpr int64_t IdleMS = 120000;
+// Only a demo window reads the test's shorter interval, as with the focus effect's limit.
+inline int64_t IdleLimitMS()
+{
+  const char* test = std::getenv("HARBOR_TEST_DESK_IDLE_MS");
+  return test && std::getenv("HARBOR_DEMO_FIXTURES") ? std::max<int64_t>(20, std::min<int64_t>(IdleMS, std::atoll(test))) : IdleMS;
+}
 inline int64_t Now()
 {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -25,7 +32,7 @@ struct State
 };
 inline bool Ready(int64_t now, int64_t lastInput, const State& state)
 {
-  return lastInput >= 0 && now >= lastInput && now - lastInput >= IdleMS &&
+  return lastInput >= 0 && now >= lastInput && now - lastInput >= IdleLimitMS() &&
     !state.menu && !state.child && !state.routing && !state.attachments && !state.mouse &&
     !state.browse && !state.selection && !state.auth && state.latest && state.draftsEmpty && state.stable;
 }

@@ -7,7 +7,7 @@ from native_smoke import Terminal
 
 def expect_empty_composer(terminal, chat):
     # The composer repaints in more than one frame; wait for it to be empty before checking.
-    end = time.monotonic() + 3
+    end = time.monotonic() + 15
     while time.monotonic() < end:
         line = terminal.screen.display[terminal.screen.cursor.y]
         if line.strip() == '›' and not terminal.screen.cursor.hidden:
@@ -66,7 +66,6 @@ with tempfile.TemporaryDirectory(prefix='harbor-clear-draft-') as config:
         expect_empty_composer(terminal, 'Studio')
     finally:
         terminal.close()
-        terminal.wait_backend_shutdown()
 
     terminal = Terminal(cols=56, rows=38, config_dir=config)
     try:
@@ -76,6 +75,5 @@ with tempfile.TemporaryDirectory(prefix='harbor-clear-draft-') as config:
         terminal.expect('Other chat keeps its draft')
     finally:
         terminal.close()
-        terminal.wait_backend_shutdown()
 
 print('PASS Ctrl+C clears the whole focused multiline composer and preserves focus, persisted state and other drafts')

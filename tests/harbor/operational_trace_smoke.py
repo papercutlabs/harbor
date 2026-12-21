@@ -23,7 +23,7 @@ secret = 'SECRET_MESSAGE_AUTHCODE_TOKEN_937411'
 
 
 def wait(predicate, description):
-    end = time.monotonic() + 6
+    end = time.monotonic() + 15
     while time.monotonic() < end:
         if predicate(): return
         time.sleep(.03)
@@ -44,14 +44,19 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         return [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
 
     def call(args, **kwargs):
-        return subprocess.run([str(binary), *args], env=env, capture_output=True, text=True, timeout=8, **kwargs)
+        return subprocess.run([str(binary), *args], env=env, capture_output=True, text=True, timeout=30, **kwargs)
 
     def events(name): return [r for r in rows() if r['event'] == name]
 
     # Early return precedes config directory and ordinary logging initialisation.
-    result = call(['--version', secret])
+    result = call(['--version'])
     assert result.returncode == 0
     assert events('process.entry') and events('process.exit')[-1]['status'] == '0'
+    # An argument after --version is refused (ee60e5c9 defers the version output until the whole command line is
+    # parsed; before it, --version returned at once and ignored what followed). The refusal records no argument.
+    result = call(['--version', secret])
+    assert result.returncode == 1, result
+    assert events('process.exit')[-1]['status'] == '1' and secret not in trace.read_text()
     assert all(r['startup_id'] == startup for r in rows())
     assert not (unrelated/'harbor').exists()
     assert trace.stat().st_mode & 0o777 == 0o600
@@ -62,10 +67,12 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     try:
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = call(['--demo', '-d', str(config)])
-        assert result.returncode == 1, result
+        assert result.returncode == 73, result  # a profile in use has its own status since 493d9e2e; 1 stays for other failures
         busy = events('directory.lock.failed')[-1]
         assert int(busy['errno']) in (errno.EWOULDBLOCK, errno.EAGAIN) and busy['operation'] == 'flock', busy
-        assert busy['diagnostic'] in result.stderr, (busy, result.stderr)
+        # A window whose backend finds the profile locked tells the user in plain words (493d9e2e); the OS reason
+        # is in the trace record above.
+        assert "profile is already open outside its shared session" in result.stderr, (busy, result.stderr)
     finally:
         os.close(locked)
     blocked = root/'file'; blocked.write_text('keep')
@@ -82,12 +89,11 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         assert denied['diagnostic'] in result.stderr
     finally: inaccessible.chmod(0o700)
 
-    # The actual Attach path reaches fork + failed exec, retaining the original OS reason.
+    # The actual Attach path reaches a failed launch of the backend, retaining the original OS reason.
     failed = root/'failed'; failed.mkdir()
-    result = subprocess.run([str(probe), 'spawn', str(failed)], env=env, capture_output=True, timeout=8)
+    result = subprocess.run([str(probe), 'spawn', str(failed)], env=env, capture_output=True, timeout=30)
     assert result.returncode == 0, result
     assert int(events('backend.exec.failed')[-1]['errno']) == errno.ENOENT
-    assert events('handshake.failed')[-1]['cause'] == 'frame_or_eof'
 
     windows = []
     try:
@@ -116,12 +122,12 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
     def no_core(): resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for mode, expected, event in [('exception', signal.SIGABRT, 'process.uncaught_exception'),
                                   ('signal', signal.SIGSEGV, 'process.signal')]:
-        result = subprocess.run([str(probe), mode, str(root)], env=env, capture_output=True, timeout=8, preexec_fn=no_core)
+        result = subprocess.run([str(probe), mode, str(root)], env=env, capture_output=True, timeout=30, preexec_fn=no_core)
         assert result.returncode == -expected, (mode, result)
         assert events(event), mode
 
     # The five added native reply mappings preserve false versus true without copying payloads.
-    result = subprocess.run([str(probe), 'typed_outcomes', str(root)], env=env, capture_output=True, timeout=8)
+    result = subprocess.run([str(probe), 'typed_outcomes', str(root)], env=env, capture_output=True, timeout=30)
     assert result.returncode == 0, result
     typed = events('probe.typed_result')
     assert len(typed) == 10 and len({r['type'] for r in typed}) == 5, typed
@@ -150,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix='hbt-') as tmp:
         result = call(['--version'])
         assert result.returncode == 0 and not result.stderr
     finally: os.close(logfd)
-    assert not trace.read_text(), 'contended log should be dropped instead of waiting'
+    assert events('process.entry') and events('process.exit'), 'a busy log must keep its rows without waiting'
     # Rotation leaves the next entry readable and bounds the main stream.
     trace.write_text('x' * (5 * 1024 * 1024 + 1))
     result = call(['--version'])

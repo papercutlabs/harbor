@@ -34,9 +34,9 @@ commands.write_text('\n'.join('\t'.join(row) for row in [
     ['Missing', 'No such program', str(work/'absent')],
 ]) + '\n')
 
-def state(t, settle=2.3):
-    t.pump(settle)  # Harbor writes harbor-state every 2 s and again when it hands the terminal over
-    rows = (Path(t.config)/'harbor-state').read_text().split('\n')
+def state(t, handoff=False):
+    # Harbor saves every 2 s and again when it hands the terminal over; during a handoff it marks no save.
+    rows = ((Path(t.config)/'harbor-state').read_text() if handoff else t.saved_state()).split('\n')
     return sorted(r for r in rows if r.strip())
 
 def kept(rows):
@@ -59,6 +59,7 @@ def run(t, label):
 def held(t):
     """The failure pause outlasts the trailing release of the click that chose the entry and a late mouse report: only a
     new key ends it. Harbor has not repainted (no status line) until then."""
+    t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed')
     t.pump(.6)
     before = t.text
     assert 'press any key to return to Harbor' in ' '.join(before.split()), before
@@ -75,13 +76,13 @@ try:
     # Nonempty draft: /, e and q are literal; Ctrl+O opens the same menu without touching the draft.
     t.send('a/b e q /x'); t.expect('a/b e q /x')
     t.send(b'\x0f'); t.expect('Quota')
-    assert draft_saved(t, 'a/b e q /x'), state(t, 0)  # the draft sits under the menu overlay; its saved bytes are exact
+    assert draft_saved(t, 'a/b e q /x'), state(t)  # the draft sits under the menu overlay; its saved bytes are exact
     t.send(b'\x1b'); t.expect('a/b e q /x')
     t.send(b'\x1b[111;5u'); t.expect('Quota'); t.send(b'\x1b')  # CSI-u Ctrl+O, as cmux/Ghostty send it
     before = state(t)
     # Use the keyboard here so the cooked child receives only the tested line, without a late mouse release.
     t.send(b'\x0f'); t.expect('Quota'); t.send(b'\r'); t.expect('DESK CHILD')
-    assert state(t, 0) == before  # saved at handoff
+    assert state(t, handoff=True) == before  # saved at handoff
     assert 'COOKED=1' in t.text, t.text
     assert repr([literal]) in t.text, t.text  # argv element arrives whole; no shell ran
     assert not (work/'PWNED').exists() and not (Path(t.config).parent/'PWNED').exists()
@@ -95,14 +96,14 @@ try:
     t.resize(48, 38); t.expect('a/b e q /x')
     assert kept(state(t)) == kept(before)  # a narrower width re-wraps only the scroll offset of a following view
     t.resize(56, 38); t.expect('a/b e q /x')
-    run(t, 'Broken'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
+    run(t, 'Broken'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t)
     assert 'DESK CHILD' in t.text and 'The command exited 3' in t.text, t.text  # the child's own output is still readable
     t.send('z'); t.expect('The command exited 3 · draft kept'); t.expect('a/b e q /x')
-    run(t, 'Nonblock'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t)
+    run(t, 'Nonblock'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t)
     t.send('z'); t.expect('The command exited 4 · draft kept'); t.expect('a/b e q /x')
     run(t, 'Stuck'); t.expect('WAITING'); t.send(b'\x03'); t.expect('The command was interrupted (signal 2)'); t.expect('a/b e q /x')
     assert 'press any key' not in t.text, t.text  # Ctrl+C returns at once
-    run(t, 'Missing'); t.pump(.3); assert 'press any key to return to Harbor' in ' '.join(t.text.split()), t.text; held(t); t.send('z'); t.expect('a/b e q /x'); assert 'press any key to return to Harbor' not in ' '.join(t.text.split()), t.text
+    run(t, 'Missing'); t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed'); held(t); t.send('z'); t.expect('a/b e q /x'); assert 'press any key to return to Harbor' not in ' '.join(t.text.split()), t.text
     assert state(t) == before and t.pid == pid
     # Mouse reporting and bracketed paste came back: typing after a click still lands in the draft.
     t.send('!'); t.expect('!')
@@ -163,9 +164,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         temporary.write_bytes(data)
         temporary.replace(strip)
     def header(t, expected):
-        t.pump(.4)
-        actual = [line.rstrip() for line in t.screen.display[:4]]
-        assert actual == expected, (actual, expected, t.text)
+        # Harbor reads the strip file every 250 ms, and later than that on a busy host, so wait for the rows.
+        t.wait_for(lambda: [line.rstrip() for line in t.screen.display[:4]] == expected, f'The strip never showed {expected}')
     def unknown(t):
         header(t, ['Desk  CPU ?  MEM ?  DISK ?', 'CODEX  unavailable', 'CLAUDE unavailable', 'GROK   unavailable'])
     def capture(t, name):
@@ -182,7 +182,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
     b = None
     try:
         a.picker('Saved Messages'); a.expect('Note 35:'); header(a, rows)
-        assert 'Saved Messages' in a.screen.display[4] and a.screen.cursor.y >= 4, a.text
+        # The chat title sits one row below the four-row strip: a spacer row separates them (4b9ca0d4).
+        assert 'Saved Messages' in a.screen.display[5] and a.screen.cursor.y >= 5, a.text
         a.send(b'\x1b[5~'); a.send('draft / e q'); a.send(b'\x1b[D')
         before = state(a)
         note_rows = [row for row in a.screen.display[7:] if 'Note ' in row]
@@ -209,13 +210,13 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
             write_rows(raw=invalid); unknown(a); write_rows(); header(a, rows)
         strip.unlink(); unknown(a); write_rows(); header(a, rows)
         # Cross the real 90-second freshness boundary without waiting for a production interval.
-        write_rows(stamp=int(time.time()*1000)-88800); header(a, rows); a.pump(1.0); unknown(a)
+        write_rows(changed, stamp=int(time.time()*1000)-87000); header(a, changed); unknown(a)
         capture(a, 'strip-unavailable-80'); write_rows(); header(a, rows)
         for cols, height in [(110, 38), (26, 22), (18, 8), (1, 2), (80, 38)]:
             a.resize(cols, height); a.pump(.3)
             # Physical terminals shorter than four rows show only the rows that exist.
-            assert a.screen.display[0].startswith('Desk'[:cols]), a.text
-            assert a.screen.cursor.y >= min(4, height - 1) or a.screen.cursor.hidden, (cols, height, a.screen.cursor)
+            a.wait_for(lambda: a.screen.display[0].startswith('Desk'[:cols]) and
+                       (a.screen.cursor.y >= min(4, height - 1) or a.screen.cursor.hidden), f'No strip, or the cursor inside it, at {cols}x{height}')
             if cols == 110:
                 header(a, rows); assert 'CONVERSATIONS' in a.screen.display[4], a.text
             capture(a, 'strip-' + str(cols) + 'x' + str(height))

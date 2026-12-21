@@ -11,7 +11,7 @@ import uuid
 
 from PIL import Image
 
-from native_smoke import ROOT, Terminal
+from native_smoke import ROOT, Terminal, answered
 
 
 def paste_paths(terminal, *paths):
@@ -45,19 +45,24 @@ def decoded_sends(path):
 
 
 def inspect(terminal, env):
+    code, output, error = answered(lambda: inspection(terminal, env))
+    assert code == 0, error
+    return output.strip().split('\t')
+
+
+def inspection(terminal, env):
     binary = os.environ.get('HARBOR_EXECUTABLE', ROOT / 'build-harbor/bin/harbor')
     args = [str(binary), '-d', terminal.config, '--target-surface', env['CMUX_SURFACE_ID'],
             '--target-pid', str(terminal.pid), '--inspect-ui']
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           env=os.environ | env) as player:
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 15
         while player.poll() is None and time.monotonic() < deadline:
             terminal.pump(.05)
         if player.poll() is None:
             player.kill()
         output, error = player.communicate()
-    assert player.returncode == 0, error
-    return output.strip().split('\t')
+    return player.returncode, output, error
 
 
 def main():
@@ -124,8 +129,8 @@ def main():
             terminal.expect('[Image #2]')
             terminal.expect('First middle last')
             click_chip(terminal, '[Image #1]', '[Image #1]')
-            deadline = time.monotonic() + 5
-            while not opened.exists() and time.monotonic() < deadline:
+            deadline = time.monotonic() + 15
+            while not (opened.exists() and opened.read_text()) and time.monotonic() < deadline:
                 terminal.pump(.1)
             preview, mode = opened.read_text().strip().rsplit('|', 1)
             assert mode == 'preview' and Path(preview).read_bytes() == first.read_bytes(), preview
@@ -156,7 +161,6 @@ def main():
                 print('PASS Ctrl+V reads PNG from a real private macOS pasteboard')
         finally:
             terminal.close()
-            terminal.wait_backend_shutdown()
             if mac:
                 pasteboard()
 

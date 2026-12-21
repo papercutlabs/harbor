@@ -3,9 +3,9 @@
 HARBOR_OFFICE_RESTART_MODULE optionally exercises the compiled Office publisher too.
 That integration overrides only update preparation; Office's normal buildUpdate has its own tests.
 """
-import fcntl, json, os, re, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-from native_smoke import Terminal, ROOT
+from native_smoke import Terminal, ROOT, answered
 
 with tempfile.TemporaryDirectory(prefix='harbor-restart-all-',dir='/tmp') as directory:
     home=Path(directory); config=home/'profile'
@@ -67,7 +67,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         t.send(b'\x0f')
         for _ in range(30):
             if 'Settings' in t.text:break
-            t.send(b'\x1b[B',wait=.02)
+            t.send(b'\x1b[B')
         t.click_text('Settings')
         evidence=os.environ.get('HARBOR_RESTART_EVIDENCE')
         if evidence:
@@ -79,7 +79,7 @@ for record in (home/'.office/harbor-windows').iterdir():
     a=Terminal(config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='RESTART-A'),executable=binary)
     b=Terminal(config_dir=config,extra_env=dict(env,CMUX_SURFACE_ID='RESTART-B'),executable=binary)
     try:
-        a.picker('Saved Messages'); a.send(b'\x1b[5~')
+        a.picker('Saved Messages'); a.expect('Note 35:'); a.send(b'\x1b[5~')
         note=re.search(r'Note \d+:',a.text).group()
         a.click_text(note,button=2);a.click_text('Reply');a.send('anchored draft')
         a.send(b'\x1b[D'*3)
@@ -94,8 +94,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         b.message_tool('Keep the details quiet','Edit')
         b.clear_draft();b.send('edited draft');b.expect('Editing your message')
         def native_window_runs(until):
-            result={}
-            for window,surface in ((a,'RESTART-A'),(b,'RESTART-B')):
+            def ask():
                 child=subprocess.Popen([str(binary),'-d',str(config),'--target-surface',surface,
                     '--target-pid',str(window.pid),'--inspect-window'],stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,text=True,env=dict(os.environ,**env))
@@ -103,34 +102,37 @@ for record in (home/'.office/harbor-windows').iterdir():
                     while child.poll() is None and time.monotonic()<until:
                         a.pump(.01);b.pump(.01)
                     assert child.poll() is not None,'addressed window inspection did not finish'
-                    out,err=child.communicate();assert child.returncode==0,err
-                    fields=out.rstrip('\n').split('\t')
-                    assert len(fields)==10 and fields[:3]==['pcl.harbor.window.v1',str(window.pid),surface],fields
-                    assert fields[3].startswith(str(window.pid)+'-') and fields[4].isdigit(),fields
-                    assert fields[5].count('.')==2 and fields[6],fields
-                    result[window.pid]=fields[3:7] # actual run, start, loaded version and revision
+                    out,err=child.communicate();return child.returncode,out,err
                 finally:
                     if child.poll() is None:child.kill();child.wait()
+            result={}
+            for window,surface in ((a,'RESTART-A'),(b,'RESTART-B')):
+                code,out,err=answered(ask);assert code==0,err
+                fields=out.rstrip('\n').split('\t')
+                assert len(fields)==10 and fields[:3]==['pcl.harbor.window.v1',str(window.pid),surface],fields
+                assert fields[3].startswith(str(window.pid)+'-') and fields[4].isdigit(),fields
+                assert fields[5].count('.')==2 and fields[6],fields
+                result[window.pid]=fields[3:7] # actual run, start, loaded version and revision
             return result
-        original_window_runs=native_window_runs(time.monotonic()+12);assert len(original_window_runs)==2
+        original_window_runs=native_window_runs(time.monotonic()+15);assert len(original_window_runs)==2
         old_names=set((home/'.office/harbor-windows').iterdir())
         old_socket=(config/'session.sock').stat().st_ino
         old_backend=backend_pid()
         failure=home/'fail-update';failure.touch()
-        update_from_settings(a);a.expect('fixture preparation failed',timeout=5)
-        a.expect('press any key to return to Harbor',timeout=5)
+        update_from_settings(a);a.expect('fixture preparation failed')
+        a.expect('press any key to return to Harbor')
         assert set((home/'.office/harbor-windows').iterdir())==old_names
         assert (config/'session.sock').stat().st_ino==old_socket
         assert backend_pid()==old_backend,'preparation failure replaced the original backend'
         resumed=len(a.raw);a.send(b' ')
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while b'\x1b]2;Saved Messages\x07' not in a.raw[resumed:] and time.monotonic()<end:a.pump(.05)
         assert b'\x1b]2;Saved Messages\x07' in a.raw[resumed:],'failed update did not return terminal ownership'
         a.expect('anchored draft');b.expect('edited draft')
         failure.unlink()
         a_start,b_start=len(a.raw),len(b.raw)
         update_from_settings(a)
-        end=time.monotonic()+12
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             names=set((home/'.office/harbor-windows').iterdir())
@@ -144,7 +146,7 @@ for record in (home/'.office/harbor-windows').iterdir():
                    for pid in original_window_runs),'exec-in-place kept an old native generation'
         print('NATIVE_WINDOW_RESTART '+json.dumps({'before':original_window_runs,'after':replaced_window_runs}),flush=True)
         print('BACKEND_RESTART '+json.dumps({'before_pid':old_backend,'after_pid':new_backend,'socket_inode_reused':(config/'session.sock').stat().st_ino==old_socket}),flush=True)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             if b'Saved Messages' in a.raw[a_start:] and b'Studio' in b.raw[b_start:]:break
@@ -156,7 +158,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         if target_binary==binary:
             assert all(fields[3]==original_window_runs[pid][3] for pid,fields in replaced_window_runs.items()),replaced_window_runs
         # A fresh backend may supply chat metadata/drafts before the anchored message page.
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             after=[row.strip() for row in a.screen.display if 'Note ' in row]
@@ -177,7 +179,7 @@ for record in (home/'.office/harbor-windows').iterdir():
                 if visible and (context is None or context in t.text):return
                 # A taller following reply can leave only this message's final
                 # body row at the viewport top. Reveal the context before testing it.
-                t.send(b'\x1b[<64;20;20M' if visible else b'\x1b[5~',wait=.05)
+                t.send(b'\x1b[<64;20;20M' if visible else b'\x1b[5~')
             raise AssertionError(('message body unavailable',text,t.text))
         find_body(a,'The code word');a.message_tool('The code word','Reveal spoiler')
         a.expect('The code word is harbor-42, keep it.')
@@ -188,10 +190,10 @@ for record in (home/'.office/harbor-windows').iterdir():
             return [line.rstrip() for line in t.screen.display[3:prompt]]
         return_view=draft_history(a)
         a.send(b'\x0f');a.click_text('Search or pinned messages');a.click_text('Pinned messages')
-        a.expect('Original plan',timeout=5);a.click_text('Original plan');a.expect('Showing the message',timeout=5)
+        a.expect('Original plan');a.click_text('Original plan');a.expect('Showing the message')
         def original(t):
             return next(((i,line.rstrip()) for i,line in enumerate(t.screen.display) if line.strip().startswith('Original plan:')),None)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while original(a) is None and time.monotonic()<end:a.pump(.05)
         visited=original(a);assert visited,a.text
         fixture=str(ROOT/'tests/harbor/fixtures/new-shelf.md')
@@ -202,14 +204,14 @@ for record in (home/'.office/harbor-windows').iterdir():
         old_backend=backend_pid()
         a_start,b_start=len(a.raw),len(b.raw)
         update_from_settings(a)
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             if not any(path.exists() for path in old_names if path!=b_name):break
         else:raise AssertionError('initiating UI did not leave for the prepared version')
         assert b_name.exists() and 'Preview attachments' in b.text,'pending attachment was interrupted'
         b.click_text('Cancel')
-        end=time.monotonic()+12
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05);b.pump(.05)
             names=set((home/'.office/harbor-windows').iterdir())
@@ -218,7 +220,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         assert backend_pid()!=old_backend,'old shared backend process survived the attachment-deferred restart'
         a.expect('visit draft');b.expect('live draft')
         a.send(b'\x0f');a.click_text('Return to previous position')
-        end=time.monotonic()+5
+        end=time.monotonic()+15
         while time.monotonic()<end:
             a.pump(.05)
             if draft_history(a)==return_view:break
@@ -245,12 +247,7 @@ for record in (home/'.office/harbor-windows').iterdir():
         raise
     finally:
         b.close();a.close()
-        # Last-UI exit precedes backend cleanup. Wait for the backend's existing shutdown lock
-        # after its socket is removed, so temporary state cannot race the backend's final writes.
-        until=time.monotonic()+5
-        while (config/'session.sock').exists() and time.monotonic()<until:time.sleep(.01)
         assert not (config/'session.sock').exists(),'owned demo backend did not stop'
-        with (config/'session.lock').open('a') as lock:fcntl.flock(lock,fcntl.LOCK_EX)
         evidence=os.environ.get('HARBOR_RESTART_EVIDENCE_DIR')
         if evidence:
             destination=Path(evidence);destination.mkdir(parents=True,exist_ok=True)

@@ -49,8 +49,7 @@ def copy(t, p, expected):
     clipboard.write_text('unchanged until release')
     mouse(t,p,'down',.15)
     assert clipboard.read_text()=='unchanged until release'
-    mouse(t,p,'up');t.expect('Copied code')
-    assert clipboard.read_text()==expected,repr(clipboard.read_text())
+    mouse(t,p,'up');t.expect_copy(clipboard.read_text,expected,'Copied code')
     assert 'Message actions' not in t.text
     assert not opened.exists(),'Copy must not open a file, command or URL'
 
@@ -70,12 +69,11 @@ for cols in (32,56,110):
         t.snapshot(f'harbor-shell-copy-short-{cols}')
         # Drag from the icon into the command: selection, not the block-copy action.
         mouse(t,p,'down');mouse(t,(x+7,y),'drag');mouse(t,(x+7,y),'up')
-        t.expect('Copied selection')
-        assert clipboard.read_text()==short[7:],repr(clipboard.read_text())
+        t.expect_copy(clipboard.read_text,short[7:],'Copied selection')
         assert '⧉' not in clipboard.read_text()
         # Ordinary command drag still copies without the icon or any UI prompt.
         mouse(t,(x,y),'down');mouse(t,(x+len(short)-1,y),'drag');mouse(t,(x+len(short)-1,y),'up')
-        t.expect('Copied selection');assert clipboard.read_text()==short
+        t.expect_copy(clipboard.read_text,short,'Copied selection')
         p=icon(t,'Multiline command:')
         copy(t,p,multiline)
         t.snapshot(f'harbor-shell-copy-multiline-{cols}')

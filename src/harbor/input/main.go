@@ -102,6 +102,9 @@ func translate(e uv.Event) (out C.HarborInputEvent) {
 	case uv.MouseWheelEvent:
 		out = mouse(uv.Mouse(e), 1)
 	}
+	if out.kind == 0 {
+		out.action = -1
+	}
 	return
 }
 

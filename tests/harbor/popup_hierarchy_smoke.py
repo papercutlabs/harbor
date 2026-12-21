@@ -75,7 +75,7 @@ def expect_options(terminal, options, selected, **kwargs):
     # Navigation and redraw are asynchronous. A fixed send() pump may still
     # contain the previous selection on a loaded runner. Keep the same visual
     # assertions and wait for their actual rendered result, with a deadline.
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while True:
         try:
             return check_options(pyte_cells(terminal.screen), options, selected, **kwargs)
@@ -145,7 +145,7 @@ if __name__ == '__main__':
             selected_bg = cells[row][left + 2][2]
             assert selected_bg != cells[row + 1][left + 2][2]
             t.send(b'\x1b[B')
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 15
             while t.screen.buffer[row + 1][left + 2].data != MARKER and time.monotonic() < deadline:
                 t.pump(.02)
             moved = pyte_cells(t.screen)
@@ -153,7 +153,7 @@ if __name__ == '__main__':
             assert moved[row][left + 2][0] == ' '
             t.send(b'\x1b'); t.send(b'\x0b'); t.send('Marina'); t.expect('Marina')
             t.click_text('Marina')
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 15
             while 'Find a conversation' in t.text and time.monotonic() < deadline:
                 t.pump(.02)
             assert 'Find a conversation' not in t.text

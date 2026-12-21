@@ -330,6 +330,23 @@ TestFrame()
   if (path)
     std::ofstream(path, std::ios::app) << "frame\n";
 }
+// Offline marks: with HARBOR_TEST_MARKS set, Harbor writes a private sequence to its terminal around each frame
+// ("frame", "drawn"), when it has handled its input and drawn the result ("settled"), and each time it has saved its
+// state ("saved"). A check then looks when Harbor is ready, not after a guessed pause. Unset, nothing is written.
+void
+TestMark(const char* mark)
+{
+  static const bool wanted = getenv("HARBOR_TEST_MARKS") != nullptr;
+  if (!wanted)
+    return;
+  printf("\033]7770;%s\a", mark);
+  fflush(stdout);
+}
+struct TestFrameMarks
+{
+  TestFrameMarks() { TestMark("frame"); }
+  ~TestFrameMarks() { TestMark("drawn"); }
+};
 bool
 File(const std::string& p)
 {
@@ -569,6 +586,9 @@ Harbor::QueryTheme()
   // foreground and background.
   // Terminals answer in order, so the background's answer completes the set; one that answers
   // nothing keeps flat surfaces.
+  // A new pane also gets the focus, which asks again. While the first answers are on their way they serve both:
+  // a second set would still be arriving when AwaitThemeReport has seen the first one end.
+  if (ThemeReportDue()) return;
   m_Reported.fill(-1);
   std::string query;
   for (int i = 0; i < 256; ++i)
@@ -577,6 +597,27 @@ Harbor::QueryTheme()
   query += "\033]10;?\a\033]11;?\a";
   fputs(query.c_str(), stdout);
   fflush(stdout);
+  m_ThemeAsked = std::chrono::steady_clock::now();
+}
+bool
+Harbor::ThemeReportDue() const
+{
+  return m_Reported[ReportedBg] < 0 && std::chrono::steady_clock::now() < m_ThemeAsked + std::chrono::seconds(3);
+}
+void
+Harbor::AwaitThemeReport()
+{
+  // The terminal types its colour answers into stdin. One still on its way when the terminal is lent for sign-in
+  // became part of the code typed there, and a correct code was refused (PCL-2124). The background's answer is the
+  // last; a terminal that answers nothing delays the prompt until 3 s after the question.
+  while (ThemeReportDue() && !AppUtil::IsTerminateRequested())
+  {
+    const auto event = HarborInputPoll(20);
+    if (event.kind == 6) ThemeReport(event.code, event.x);
+    if (event.kind == 5 || event.kind == 7) m_Focused = event.kind == 5;
+    free(event.text);
+    if (event.kind < 0) break; // the terminal closed
+  }
 }
 void
 Harbor::ApplyTheme()
@@ -847,7 +888,7 @@ Harbor::Run()
     Timeouts(now);
     if (now - lastSave > 2000)
     {
-      SaveState();
+      if (SaveState()) TestMark("saved");
       lastSave = now;
     }
     if (m_StatusUntil && now > m_StatusUntil)
@@ -1653,8 +1694,13 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       {
         if (!n->chatMessage.id.empty())
           Merge(Ensure(p, n->chatId), { n->chatMessage });
-        m_Status.clear();
-        m_StatusUntil = 0;
+        // A confirmed send ends its own notice, never one shown since, such as "Copied selection".
+        for (const char* own : { "Sending…", "Sending attachments…", "Edit requested" })
+          if (m_Status == own)
+          {
+            m_Status.clear();
+            m_StatusUntil = 0;
+          }
       }
       else
       {
@@ -1816,6 +1862,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           break;
         }
         m_AuthOwner = p;
+        AwaitThemeReport();
         HarborInputStop();
         endwin();
         if (m_HaveInitialTerminalMode) tcsetattr(STDIN_FILENO, TCSANOW, &m_InitialTerminalMode);
@@ -2242,6 +2289,7 @@ Harbor::DrawDraftImages(Conversation& c, int y)
 void
 Harbor::Draw()
 {
+  const TestFrameMarks marks;
   m_Media->BeginFrame();
   getmaxyx(stdscr, m_H, m_W);
   const int stripHeight = m_DeskStrip.Enabled() ? 4 : 0;
@@ -6303,8 +6351,17 @@ Harbor::ReadInput()
     m_ComposerFollowCursor = true;
     clearok(stdscr, TRUE);
     m_Dirty = true;
+    m_InputUnsettled = true;
   }
   auto event = HarborInputPoll(20);
+  if (event.kind == 0 && event.action == 0)
+  {
+    // A chat just opened is blank until its messages come; a held mouse button keeps them waiting (Run).
+    const auto* c = m_MouseDown ? nullptr : Current();
+    if (m_InputUnsettled && !m_Dirty && !(c && c->fetching)) { m_InputUnsettled = false; TestMark("settled"); }
+  }
+  else if (event.kind != 6) // a colour report answers Harbor's own question
+    m_InputUnsettled = true;
   if (event.kind <= 0 || event.kind > 5)
   {
     Dispatch(event);
