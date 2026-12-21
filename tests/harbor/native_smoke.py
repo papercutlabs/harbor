@@ -190,10 +190,20 @@ class Terminal:
         with the input (a delivered message, a clipboard, an opened file) needs its own wait. An explicit `wait` is
         a fixed pause instead, for input that Harbor cannot act on yet, such as part of a sequence.
         """
-        os.write(self.master, data.encode() if isinstance(data, str) else data)
+        data = data.encode() if isinstance(data, str) else data
         if wait is not None:
+            os.write(self.master, data)
             return self.pump(wait)
-        return self.handled(f'input {data!r}', paints)
+        # A terminal holds 1022 bytes of input. Harbor could handle the first part of more than that, and say so, while
+        # the rest still waits to be written, so longer input goes in parts, each cut before an escape sequence.
+        parts = [b'']
+        for piece in re.split(rb'(?=\x1b)', data) if len(data) > 1000 else [data]:
+            if len(parts[-1]) + len(piece) > 1000: parts.append(b'')
+            parts[-1] += piece
+        for part in filter(None, parts):
+            os.write(self.master, part)
+            self.handled(f'input {part!r}', paints)
+        return self.text
 
     def handled(self, what, paints=.15):
         before, settled = len(self.raw), self.marks[b'settled']
@@ -428,7 +438,7 @@ if __name__=='__main__':
         t.picker('Marina');t.wait_for(lambda:'▀' in t.text,'The video thumbnail never drew its half-block cells')
         t.message_tool('▷ morning.mp4','Open / play attachment')
         result=opener.with_suffix('.json');deadline=time.monotonic()+LIMIT
-        while not result.exists() and time.monotonic()<deadline:t.pump(.1)
+        while not (result.exists() and result.read_text()) and time.monotonic()<deadline:t.pump(.1)
         # The opener gets the path and the viewer kind (7650beda): a video opens in the default viewer, not Preview.
         assert json.loads(result.read_text())==[str(ROOT/'tests/harbor/fixtures/morning.mp4'),'default']
         check('Video thumbnail action launches an external opener with the exact media path')

@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-input-latency-') as directory:
         wire += f'\x1b[<0;{x+8};{y+1}m'
         since = frames_drawn(frames)
         t.send(wire, wait=0)
-        selected = wait_for_effect(t, clip.exists, frames, since, 162, 'Queued selection release')
+        selected = wait_for_effect(t, lambda: clip.exists() and clip.read_text(), frames, since, 162, 'Queued selection release')
         assert clip.read_text() == 'selectio', repr(clip.read_text())
         # Escape clears the selection; literal input and a special key retain order.
         t.send(b'\x1b', wait=.15)

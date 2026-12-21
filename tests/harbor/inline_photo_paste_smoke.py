@@ -125,7 +125,7 @@ def main():
             terminal.expect('First middle last')
             click_chip(terminal, '[Image #1]', '[Image #1]')
             deadline = time.monotonic() + 15
-            while not opened.exists() and time.monotonic() < deadline:
+            while not (opened.exists() and opened.read_text()) and time.monotonic() < deadline:
                 terminal.pump(.1)
             preview, mode = opened.read_text().strip().rsplit('|', 1)
             assert mode == 'preview' and Path(preview).read_bytes() == first.read_bytes(), preview

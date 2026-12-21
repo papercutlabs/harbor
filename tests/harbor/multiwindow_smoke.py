@@ -277,7 +277,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         death_log = root / 'auth-death.log'
         death_env = dict(auth_env, HARBOR_DEMO_REQUEST_LOG=str(death_log), HARBOR_DEMO_AUTH_PASSWORD='1')
         a = Terminal(config_dir=death_config, extra_env=death_env, ready='Enter authentication code'); windows.append(a)
-        b = Terminal(config_dir=death_config, extra_env=death_env); windows.append(b)
+        # This window waits for the other one's sign-in, so its conversations never arrive.
+        b = Terminal(config_dir=death_config, extra_env=death_env, ready='Connecting…'); windows.append(b)
         pid = int(backends(death_config)[0].split()[0])
         evidence = os.environ.get('HARBOR_EVIDENCE_DIR')
         if sys.platform == 'darwin' and evidence:

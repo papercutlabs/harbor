@@ -8,10 +8,8 @@ class Picker(Terminal):
     def expect(self,text,timeout=15):
         super().expect('Find a conversation' if text=='Ctrl+/' else text,timeout)
 def result(t,path):
-    for _ in range(100):
-        if path.exists():return json.loads(path.read_text())
-        t.pump(.02)
-    raise AssertionError('No completed CLI result: '+t.text)
+    t.wait_for(lambda:path.exists() and path.read_text(),'No completed CLI result')
+    return json.loads(path.read_text())
 checks=[]
 def passed(s):checks.append(s);print('PASS',s,flush=True)
 with tempfile.TemporaryDirectory(prefix='duet-cli-proof-') as temp:
