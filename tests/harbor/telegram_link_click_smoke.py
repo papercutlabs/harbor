@@ -1,7 +1,7 @@
 """Native message clicks reach the Duet bridge; declined actions retain the platform opener."""
 from native_smoke import Terminal
 from pathlib import Path
-import json, os, select, sys, tempfile, time
+import json, os, select, subprocess, sys, tempfile, time
 
 with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
     root=Path(directory)
@@ -9,6 +9,9 @@ with tempfile.TemporaryDirectory(prefix='duet-link-click-') as directory:
     bridge=root/'bridge'; requests=root/'requests'; platform=root/'platform'; opener=root/'opener'
     bridge.write_text('#!'+sys.executable+'\nimport json,sys\np=json.loads(sys.argv[3])\nwith open('+repr(str(requests))+',"a") as f:f.write(json.dumps([sys.argv[1:3],p])+"\\n")\nprint(json.dumps({"accepted":"/c/" in p["url"]}))\nwith open('+repr(str(events))+',"w") as f:f.write("x")\n')
     bridge.chmod(0o700)
+    # macOS checks a new program the first time it runs, up to 5 s on a busy machine. Harbor gives the
+    # link program 5 s, and Duet's is never new, so take that first run here. Without a request it only exits.
+    subprocess.run([bridge],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "'+str(platform)+'"\nprintf x > "'+str(events)+'"\n');opener.chmod(0o700)
     def wait(path, count):
         until=time.monotonic()+15

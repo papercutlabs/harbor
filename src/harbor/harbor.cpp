@@ -1686,8 +1686,13 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       {
         if (!n->chatMessage.id.empty())
           Merge(Ensure(p, n->chatId), { n->chatMessage });
-        m_Status.clear();
-        m_StatusUntil = 0;
+        // A confirmed send ends its own notice, never one shown since, such as "Copied selection".
+        for (const char* own : { "Sending…", "Sending attachments…", "Edit requested" })
+          if (m_Status == own)
+          {
+            m_Status.clear();
+            m_StatusUntil = 0;
+          }
       }
       else
       {

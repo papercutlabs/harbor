@@ -227,7 +227,8 @@ try:
     tools(t, 'The code word', 'React…'); t.expect('🔥')
     assert 'send-reaction' not in read(requests), 'opening the chooser sent a reaction'
     t.click_text('🔥'); t.expect('Reacted 🔥')
-    assert 'emoji=🔥' in read(requests), read(requests)
+    # Harbor says so when it hands the reaction on; the backend writes its row after that.
+    t.wait_for(lambda: 'emoji=🔥' in read(requests), 'The reaction was never sent')
     tools(t, 'Filler 60 between', 'React…'); t.expect('No reactions allowed here')
     print('PASS server search, no-match, pins, return with draft, permitted reactions')
 finally: t.close()
@@ -264,6 +265,7 @@ try:
     tools(t, 'The code word', 'React…'); t.expect('Loading reactions…'); t.send(b'\x1b')
     tools(t, 'That was the quote', 'React…'); t.expect('🙏'); gone(t, '🔥')
     t.click_text('🙏'); t.expect('Reacted 🙏')
+    t.wait_for(lambda: 'send-reaction' in read(requests), 'The reaction was never sent')
     lines = read(requests).splitlines()
     asked = [l.split('msg=')[1] for l in lines if l.startswith('available-reactions')]
     sent = [l.split('msg=')[1].split()[0] for l in lines if l.startswith('send-reaction')]
