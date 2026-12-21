@@ -577,6 +577,22 @@ Harbor::QueryTheme()
   query += "\033]10;?\a\033]11;?\a";
   fputs(query.c_str(), stdout);
   fflush(stdout);
+  m_ThemeAsked = std::chrono::steady_clock::now();
+}
+void
+Harbor::AwaitThemeReport()
+{
+  // The terminal types its colour answers into stdin. One still on its way when the terminal is lent for sign-in
+  // became part of the code typed there, and a correct code was refused (PCL-2124). The background's answer is the
+  // last; a terminal that answers nothing delays the prompt until 3 s after the question.
+  while (m_Reported[ReportedBg] < 0 && !AppUtil::IsTerminateRequested() &&
+         std::chrono::steady_clock::now() < m_ThemeAsked + std::chrono::seconds(3))
+  {
+    const auto event = HarborInputPoll(20);
+    if (event.kind == 6) ThemeReport(event.code, event.x);
+    free(event.text);
+    if (event.kind < 0) break; // the terminal closed
+  }
 }
 void
 Harbor::ApplyTheme()
@@ -1816,6 +1832,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           break;
         }
         m_AuthOwner = p;
+        AwaitThemeReport();
         HarborInputStop();
         endwin();
         if (m_HaveInitialTerminalMode) tcsetattr(STDIN_FILENO, TCSANOW, &m_InitialTerminalMode);

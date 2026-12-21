@@ -12,6 +12,7 @@
 #include "input.h"
 #include "appearance.h"
 #include "theme.h"
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <map>
@@ -287,7 +288,9 @@ private:
   void QueryTheme();
   void ApplyTheme();
   void ThemeReport(int code, int rgb);
+  void AwaitThemeReport();
   HarborTheme::Reported m_Reported{};
+  std::chrono::steady_clock::time_point m_ThemeAsked{};
   HarborTheme::Surfaces m_Surfaces;
   HarborAppearance::Look m_Look; // the appearance file's settings, last good values
   HarborAppearance::Watch m_AppearanceWatch;
