@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import native_smoke
 from native_smoke import Terminal
 
 
@@ -245,7 +246,17 @@ with tempfile.TemporaryDirectory(prefix='harbor-multiwindow-', dir='/tmp') as di
         auth_env = dict(env, HARBOR_DEMO_AUTH='1')
         auth_env.pop('HARBOR_DEMO_FAIL_SEND_INDEX', None)
         # The prompt can take the terminal before Harbor's first frame, so these windows are ready at the prompt.
-        a = Terminal(config_dir=auth_config, extra_env=auth_env, ready='Enter authentication code'); windows.append(a)
+        # A new pane also has the focus: the terminal types that in first and its colour answers a little later. Harbor
+        # then asked for the colours twice, waited for one set, and the other spoiled the code (PCL-2124). The pauses
+        # put the sign-in between the two; the second is only reached when Harbor asks twice.
+        answer, asked = native_smoke.theme_reply, []
+        def focused_answer(query):
+            asked.append(query[0])
+            if len(asked) == 2 or len(asked) == len(set(asked)) + 1: time.sleep(.4)
+            return (b'\x1b[I' if len(asked) == 1 else b'') + answer(query)
+        native_smoke.theme_reply = focused_answer
+        a = Terminal(config_dir=auth_config, extra_env=dict(auth_env, HARBOR_DEMO_AUTH_DELAY_MS='200'), ready='Enter authentication code'); windows.append(a)
+        native_smoke.theme_reply = answer
         a.send('12345\r', .5)
         a.expect('Ctrl+/ Commands')
         wait(lambda: 'auth read=1 accepted=1' in log.read_text(), 'auth line read by backend')

@@ -289,6 +289,7 @@ private:
   void QueryTheme();
   void ApplyTheme();
   void ThemeReport(int code, int rgb);
+  bool ThemeReportDue() const;
   void AwaitThemeReport();
   HarborTheme::Reported m_Reported{};
   std::chrono::steady_clock::time_point m_ThemeAsked{};

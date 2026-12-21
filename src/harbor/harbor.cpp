@@ -586,6 +586,9 @@ Harbor::QueryTheme()
   // foreground and background.
   // Terminals answer in order, so the background's answer completes the set; one that answers
   // nothing keeps flat surfaces.
+  // A new pane also gets the focus, which asks again. While the first answers are on their way they serve both:
+  // a second set would still be arriving when AwaitThemeReport has seen the first one end.
+  if (ThemeReportDue()) return;
   m_Reported.fill(-1);
   std::string query;
   for (int i = 0; i < 256; ++i)
@@ -596,17 +599,22 @@ Harbor::QueryTheme()
   fflush(stdout);
   m_ThemeAsked = std::chrono::steady_clock::now();
 }
+bool
+Harbor::ThemeReportDue() const
+{
+  return m_Reported[ReportedBg] < 0 && std::chrono::steady_clock::now() < m_ThemeAsked + std::chrono::seconds(3);
+}
 void
 Harbor::AwaitThemeReport()
 {
   // The terminal types its colour answers into stdin. One still on its way when the terminal is lent for sign-in
   // became part of the code typed there, and a correct code was refused (PCL-2124). The background's answer is the
   // last; a terminal that answers nothing delays the prompt until 3 s after the question.
-  while (m_Reported[ReportedBg] < 0 && !AppUtil::IsTerminateRequested() &&
-         std::chrono::steady_clock::now() < m_ThemeAsked + std::chrono::seconds(3))
+  while (ThemeReportDue() && !AppUtil::IsTerminateRequested())
   {
     const auto event = HarborInputPoll(20);
     if (event.kind == 6) ThemeReport(event.code, event.x);
+    if (event.kind == 5 || event.kind == 7) m_Focused = event.kind == 5;
     free(event.text);
     if (event.kind < 0) break; // the terminal closed
   }

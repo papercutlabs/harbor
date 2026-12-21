@@ -438,7 +438,8 @@ HarborDemo::Login()
   {
     // Offline stand-in for TDLib's terminal sign-in: take control through the handler exactly as
     // TgChat does, prompt on stdout, read one line from stdin, release. Only the fixed nonsecret
-    // demo code is accepted; the typed text itself is never recorded.
+    // demo code is accepted; the typed text itself is never recorded. Telegram asks some time after the window opens.
+    std::this_thread::sleep_for(std::chrono::milliseconds(DelayMs("HARBOR_DEMO_AUTH_DELAY_MS")));
     auto take = std::make_shared<ProtocolUiControlNotify>(m_Id);
     take->isTakeControl = true;
     Emit(take);
