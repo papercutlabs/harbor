@@ -191,9 +191,12 @@ p=pathlib.Path(sys.argv[2]);h=subprocess.Popen([sys.argv[1],'--focus-guard'],std
 assert h.stdout.readline()==b'READY\\n'
 a=[b'/usr/bin/osascript',b'-e',b'return fixture'];b=struct.pack('<I',len(a))+b''.join(struct.pack('<I',len(x))+x for x in a)
 h.stdin.write(struct.pack('<I',len(b))+b);h.stdin.flush();(p/'caller-ready').touch();sys.stdin.buffer.read()
+if h.poll() is None:h.kill()
+print('guard',h.returncode,h.communicate())
 """
         driver=subprocess.Popen([sys.executable,'-c',driver_code,exe,str(caller_case)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(env,HARBOR_TEST_EFFECT_DIR=str(caller_case)));children.append(driver)
-        until(lambda:(caller_case/'started').exists(),'caller effect did not start')
+        try:until(lambda:(caller_case/'started').exists(),'caller effect did not start')
+        except AssertionError as error:raise AssertionError(error,driver.communicate(timeout=15)) from None
         driver.kill();driver.wait(timeout=15);busy();assert not free()
         (caller_case/'release').touch();until(free,'caller death left the completed effect guard held')
         # Killing the holder also cannot defeat the effect's inherited kernel resource bound.

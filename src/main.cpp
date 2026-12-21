@@ -59,6 +59,7 @@
 #include "harbor/session.h"
 #include "harbor/trace.h"
 #include "harbor/previewguard.h"
+#include "harbor/replaceprocess.h"
 #include "harbor/launchroute.h"
 #include "harbor/uicontrol.h"
 static bool harborDemo = false;
@@ -883,8 +884,10 @@ static int ApplicationMain(int argc, char* argv[])
     protocols.clear();
     profileDirLocks.clear();
     dirLock.reset();
-    if (harborDemo) execl(target.c_str(), target.c_str(), "--demo", "-d", config.c_str(), nullptr);
-    else execl(target.c_str(), target.c_str(), "-d", config.c_str(), nullptr);
+    std::vector<const char*> args = { target.c_str() };
+    if (harborDemo) args.push_back("--demo");
+    args.insert(args.end(), { "-d", config.c_str(), nullptr });
+    HarborReplaceProcess(target.c_str(), const_cast<char* const*>(args.data()));
     std::cerr << "Could not restart Harbor. Your draft was saved; run harbor again.\n";
     return 1;
   }
@@ -1284,7 +1287,7 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
     for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
     HarborTrace::Event("process.restart.attempt", {{"executable", target}});
-    execv(target.c_str(), argv.data());
+    HarborReplaceProcess(target.c_str(), argv.data());
     HarborTrace::Os("process.restart.failed", errno);
     std::cerr << "Could not restart Harbor. Your draft was saved; run harbor again.\n";
     return 1;

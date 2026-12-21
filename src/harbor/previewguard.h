@@ -2,6 +2,7 @@
 // One per-user ordering boundary shared by native Preview dispatch and Office Focus.
 // The persistent inode is never unlinked; closing the last inherited fd releases it.
 #include "fileutil.h"
+#include "replaceprocess.h"
 #include "wire.h"
 #include <cerrno>
 #include <chrono>
@@ -103,7 +104,7 @@ inline int Effect(int argc, char** argv)
   if (setitimer(ITIMER_REAL, &timer, nullptr)) { perror("Could not bound the Focus effect"); return 1; }
   const char* target = "/usr/bin/osascript";
   if (getenv("HARBOR_DEMO_FIXTURES") && getenv("HARBOR_TEST_FOCUS_EFFECT")) target = getenv("HARBOR_TEST_FOCUS_EFFECT");
-  execv(target, argv + 3);
+  HarborReplaceProcess(target, argv + 3);
   perror("Could not execute the Focus effect"); return 1;
 }
 inline int Run()
