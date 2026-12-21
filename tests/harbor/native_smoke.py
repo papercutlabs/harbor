@@ -119,7 +119,10 @@ class Terminal:
         os.close(slave)
         os.close(alive)
         self.windows.setdefault(self.config, []).append(self)
-        try: self.expect(ready)
+        try:
+            self.expect(ready)
+            # The frame comes before the chats. A picker opened in between says "No matches" and ignores Enter.
+            if ready == 'Ctrl+/': self.wait_for(lambda: 'Waiting for y' not in self.text, 'The conversations never arrived')
         except AssertionError as error:
             trace = self.startup_trace(extra_env)
             self.close()
