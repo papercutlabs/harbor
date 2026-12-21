@@ -50,8 +50,10 @@ def kept(rows):
         out.append((f[0], f[1], f[2], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[3] if f[4] == '0' else None))
     return out
 
-def draft_saved(t, text):
-    return any(not r.startswith('active ') and r.split(' ')[1].lower() == text.encode().hex() for r in state(t))
+def draft_saved(t, text, cursor):
+    # The save that follows a change comes up to 2 s later, and later still on a busy host, so wait for its bytes.
+    row = f' {text.encode().hex()} {cursor} '
+    t.wait_for(lambda: row in (Path(t.config)/'harbor-state').read_text().lower(), f'Draft {text!r} with its cursor at {cursor} was never saved')
 
 def run(t, label):
     t.send(b'\x0f'); t.expect(label); t.click_text(label)  # mouse press, then its release
@@ -59,6 +61,7 @@ def run(t, label):
 def held(t):
     """The failure pause outlasts the trailing release of the click that chose the entry and a late mouse report: only a
     new key ends it. Harbor has not repainted (no status line) until then."""
+    t.wait_for(lambda: 'press any key to return to Harbor' in ' '.join(t.text.split()), 'The failure pause never showed')
     t.pump(.6)
     before = t.text
     assert 'press any key to return to Harbor' in ' '.join(before.split()), before
@@ -75,7 +78,7 @@ try:
     # Nonempty draft: /, e and q are literal; Ctrl+O opens the same menu without touching the draft.
     t.send('a/b e q /x'); t.expect('a/b e q /x')
     t.send(b'\x0f'); t.expect('Quota')
-    assert draft_saved(t, 'a/b e q /x'), state(t, 0)  # the draft sits under the menu overlay; its saved bytes are exact
+    draft_saved(t, 'a/b e q /x', 10)  # the draft sits under the menu overlay; its saved bytes are exact
     t.send(b'\x1b'); t.expect('a/b e q /x')
     t.send(b'\x1b[111;5u'); t.expect('Quota'); t.send(b'\x1b')  # CSI-u Ctrl+O, as cmux/Ghostty send it
     before = state(t)
@@ -163,9 +166,8 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         temporary.write_bytes(data)
         temporary.replace(strip)
     def header(t, expected):
-        t.pump(.4)
-        actual = [line.rstrip() for line in t.screen.display[:4]]
-        assert actual == expected, (actual, expected, t.text)
+        # Harbor reads the strip file every 250 ms, and later than that on a busy host, so wait for the rows.
+        t.wait_for(lambda: [line.rstrip() for line in t.screen.display[:4]] == expected, f'The strip never showed {expected}')
     def unknown(t):
         header(t, ['Desk  CPU ?  MEM ?  DISK ?', 'CODEX  unavailable', 'CLAUDE unavailable', 'GROK   unavailable'])
     def capture(t, name):
@@ -185,6 +187,7 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
         # The chat title sits one row below the four-row strip: a spacer row separates them (4b9ca0d4).
         assert 'Saved Messages' in a.screen.display[5] and a.screen.cursor.y >= 5, a.text
         a.send(b'\x1b[5~'); a.send('draft / e q'); a.send(b'\x1b[D')
+        draft_saved(a, 'draft / e q', 10)
         before = state(a)
         note_rows = [row for row in a.screen.display[7:] if 'Note ' in row]
         capture(a, 'strip-80')
@@ -210,13 +213,13 @@ with tempfile.TemporaryDirectory(prefix='harbor-inline-strip-', dir='/tmp') as d
             write_rows(raw=invalid); unknown(a); write_rows(); header(a, rows)
         strip.unlink(); unknown(a); write_rows(); header(a, rows)
         # Cross the real 90-second freshness boundary without waiting for a production interval.
-        write_rows(stamp=int(time.time()*1000)-88800); header(a, rows); a.pump(1.0); unknown(a)
+        write_rows(changed, stamp=int(time.time()*1000)-87000); header(a, changed); unknown(a)
         capture(a, 'strip-unavailable-80'); write_rows(); header(a, rows)
         for cols, height in [(110, 38), (26, 22), (18, 8), (1, 2), (80, 38)]:
             a.resize(cols, height); a.pump(.3)
             # Physical terminals shorter than four rows show only the rows that exist.
-            assert a.screen.display[0].startswith('Desk'[:cols]), a.text
-            assert a.screen.cursor.y >= min(4, height - 1) or a.screen.cursor.hidden, (cols, height, a.screen.cursor)
+            a.wait_for(lambda: a.screen.display[0].startswith('Desk'[:cols]) and
+                       (a.screen.cursor.y >= min(4, height - 1) or a.screen.cursor.hidden), f'No strip, or the cursor inside it, at {cols}x{height}')
             if cols == 110:
                 header(a, rows); assert 'CONVERSATIONS' in a.screen.display[4], a.text
             capture(a, 'strip-' + str(cols) + 'x' + str(height))
