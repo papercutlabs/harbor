@@ -158,18 +158,23 @@ private:
   // find them, the account's own messages and the messages that mention it, paged from the newest message to the start
   // of the forum's history; the record is kept in the profile folder, so a restart costs nothing. While the backend
   // runs, each new message and each topic's unread mention count mark a topic with no search. When the backend starts,
-  // and when the connection is ready again, a forum whose newest message is newer than the searches covered gets one
-  // more pair, which stops at the first message they already covered. One search is in flight at a time, for the whole
-  // account. A failed or refused page leaves the forum's progress where it stopped, for the next start or reconnect.
-  // Response thread only, after LoadProfile.
+  // and when the connection is ready again, a forum whose newest message is newer than what a search covered gets that
+  // search once more, which stops at the first message it already covered. Each search covers only up to the newest
+  // message it returned, never the forum's newest: Telegram's search returns a new message only after a delay, so a
+  // message inside that delay is found by the next start's or reconnect's search (PCL-2436 comment bed28c2c). One
+  // search is in flight at a time, for the whole account. A failed or refused page leaves the forum's progress where it
+  // stopped, for the next start or reconnect. Response thread only, after LoadProfile.
   struct OwnForum
   {
     std::set<int32_t> mine;
-    bool complete = false; // the searches reached the start of the forum's history
-    int64_t covered = 0; // every message up to this one is covered by both searches, once complete
-    // A pass under way, kept so one stopped by a failure goes on where it stopped: the forum's newest message when it
-    // began (covered becomes this), the newest message the last pass covered (it stops there; 0 for the whole history),
-    // the search (0 the account's messages, 1 the messages that mention it) and where its next page starts (0: newest).
+    bool complete = false; // both searches reached the start of the forum's history once
+    // Per search (0 the account's messages, 1 the messages that mention it): the newest message it has returned. Every
+    // message of that search up to this one has been seen; 0 when it has returned nothing, so it searches the whole
+    // history again, one empty page for a forum where the account never wrote.
+    int64_t covered[2] = {0, 0};
+    // A pass under way, kept so one stopped by a failure goes on where it stopped: the search, the newest message this
+    // search has returned in this pass (its covered becomes this when it ends), where it stops (its covered when the
+    // pass began; 0 for the whole history) and where its next page starts (0: newest).
     bool passing = false;
     int64_t top = 0, floor = 0, from = 0;
     int32_t kind = 0;
@@ -187,6 +192,8 @@ private:
   std::string OwnPath() const { return m_ProfileDir + "/own-topics.tsv"; }
   void OwnLoad();
   void OwnSave();
+  bool OwnNeeds(int64_t chat, int32_t kind);
+  void OwnBegin(int64_t chat, int32_t kind);
   void OwnCheck(int64_t chat);
   void OwnPump();
   void OwnPage(int64_t chat);
@@ -4695,26 +4702,28 @@ void TgChat::Impl::OwnLoad()
   std::ifstream file(OwnPath());
   std::string line;
   if (!std::getline(file, line) || line != "pcl.harbor.own-topics.v1") return;
-  // chat, complete, covered, passing, top, floor, kind, from, own topics comma-separated
+  // chat, complete, own search's covered, mention search's covered, passing, top, floor, kind, from, own topics
+  // comma-separated
   while (std::getline(file, line))
   {
     std::vector<std::string> fields;
     std::istringstream row(line);
     for (std::string field; std::getline(row, field, '\t');) fields.push_back(field);
-    if (fields.size() == 8) fields.push_back("");
-    if (fields.size() != 9) continue;
+    if (fields.size() == 9) fields.push_back("");
+    if (fields.size() != 10) continue;
     try
     {
       OwnForum forum;
       const int64_t chat = std::stoll(fields[0]);
       forum.complete = fields[1] == "1";
-      forum.covered = std::stoll(fields[2]);
-      forum.passing = fields[3] == "1";
-      forum.top = std::stoll(fields[4]);
-      forum.floor = std::stoll(fields[5]);
-      forum.kind = std::stoi(fields[6]);
-      forum.from = std::stoll(fields[7]);
-      std::istringstream topics(fields[8]);
+      forum.covered[0] = std::stoll(fields[2]);
+      forum.covered[1] = std::stoll(fields[3]);
+      forum.passing = fields[4] == "1";
+      forum.top = std::stoll(fields[5]);
+      forum.floor = std::stoll(fields[6]);
+      forum.kind = std::stoi(fields[7]) ? 1 : 0;
+      forum.from = std::stoll(fields[8]);
+      std::istringstream topics(fields[9]);
       for (std::string topic; std::getline(topics, topic, ',');) if (!topic.empty()) forum.mine.insert(std::stoi(topic));
       m_OwnForums[chat] = forum;
     }
@@ -4733,8 +4742,8 @@ void TgChat::Impl::OwnSave()
     const auto& f = entry.second;
     std::string mine;
     for (auto topic : f.mine) mine += (mine.empty() ? "" : ",") + std::to_string(topic);
-    body += std::to_string(entry.first) + '\t' + (f.complete ? "1" : "0") + '\t' + std::to_string(f.covered) + '\t' +
-      (f.passing ? "1" : "0") + '\t' + std::to_string(f.top) + '\t' + std::to_string(f.floor) + '\t' +
+    body += std::to_string(entry.first) + '\t' + (f.complete ? "1" : "0") + '\t' + std::to_string(f.covered[0]) + '\t' +
+      std::to_string(f.covered[1]) + '\t' + (f.passing ? "1" : "0") + '\t' + std::to_string(f.top) + '\t' + std::to_string(f.floor) + '\t' +
       std::to_string(f.kind) + '\t' + std::to_string(f.from) + '\t' + mine + '\n';
   }
   const auto path = OwnPath();
@@ -4792,26 +4801,44 @@ void TgChat::Impl::OwnFromMessage(const td::td_api::message& message)
   else if (message.contains_unread_mention_) OwnMark(message.chat_id_, topic, "new message that mentions or replies to the account");
 }
 
-// Queues a pass for the forum when it needs one: one under way goes on where it stopped; a forum never searched to its
-// start is searched whole; a complete forum whose newest message is newer than the searches covered is caught up.
+// Whether a pass beginning now runs this search: always until both searches have reached the forum's start once, then
+// only when the forum's newest message is newer than what the search covered.
+bool TgChat::Impl::OwnNeeds(int64_t chat, int32_t kind)
+{
+  const auto& forum = m_OwnForums[chat];
+  return !forum.complete || m_ForumNewest[chat] > forum.covered[kind];
+}
+
+// Begins the search: it stops at the first message it already covered, 0 for the whole history.
+void TgChat::Impl::OwnBegin(int64_t chat, int32_t kind)
+{
+  auto& forum = m_OwnForums[chat];
+  forum.kind = kind;
+  forum.floor = forum.covered[kind];
+  forum.top = 0;
+  forum.from = 0;
+}
+
+// Queues a pass for the forum when it needs one: one under way goes on where it stopped; otherwise each search whose
+// covered is older than the forum's newest message, or every search until the forum's start was reached once. Called
+// only when the forum's topics are first read in a run and when the connection is ready again, so each forum gets each
+// search at most once per start or reconnect, however far its newest message stays above what the searches returned.
 void TgChat::Impl::OwnCheck(int64_t chat)
 {
   auto& forum = m_OwnForums[chat];
   const int64_t newest = m_ForumNewest[chat];
   std::string what = "none";
   if (forum.passing) what = "resume";
-  else if (!forum.complete || newest > forum.covered)
+  else if (OwnNeeds(chat, 0) || OwnNeeds(chat, 1))
   {
     what = forum.complete ? "catch-up" : "full";
     forum.passing = true;
-    forum.top = newest;
-    forum.floor = forum.complete ? forum.covered : 0;
-    forum.kind = 0;
-    forum.from = 0;
+    OwnBegin(chat, OwnNeeds(chat, 0) ? 0 : 1);
     OwnSave();
   }
-  OwnProof("check\t" + std::to_string(chat) + "\tnewest=" + std::to_string(newest) + "\tcovered=" + std::to_string(forum.covered) +
-           "\tcomplete=" + (forum.complete ? "1" : "0") + "\t" + what);
+  OwnProof("check\t" + std::to_string(chat) + "\tnewest=" + std::to_string(newest) + "\tcovered_own=" +
+           std::to_string(forum.covered[0]) + "\tcovered_mentions=" + std::to_string(forum.covered[1]) + "\tcomplete=" +
+           (forum.complete ? "1" : "0") + "\t" + what);
   if (forum.passing && m_OwnQueued.insert(chat).second) m_OwnQueue.push_back(chat);
   OwnPump();
 }
@@ -4889,9 +4916,9 @@ void TgChat::Impl::OwnPage(int64_t chat)
                std::to_string(sender) + "\tcontent=" + std::to_string(message->content_ ? message->content_->get_id() : 0) +
                "\toutgoing=" + (message->is_outgoing_ ? "1" : "0") + "\t" +
                (covered ? "skipped: already covered" : service ? "skipped: service message" : !topic ? "skipped: no topic" : "counted"));
-      // A whole-history pass learns the forum's newest message from its first page, when nothing newer was seen.
-      if (!kind && !forum.floor && forum.from == 0) forum.top = std::max(forum.top, message->id_);
       if (covered) { reached = true; continue; }
+      // The search has now returned every message of its kind down to here, service messages included.
+      forum.top = std::max(forum.top, message->id_);
       if (!service && topic) changed = OwnAdd(chat, topic, kind ? "mentions search" : "own messages search") || changed;
     }
     const int64_t next = result->next_from_message_id_;
@@ -4899,15 +4926,17 @@ void TgChat::Impl::OwnPage(int64_t chat)
     {
       OwnProof("done\t" + head + "\tpages=" + std::to_string(forum.pages) + "\tmessages=" + std::to_string(forum.found) +
                "\tstop=" + (reached ? "covered message" : !next ? "start of history" : "next at or below covered"));
-      if (!kind) { forum.kind = 1; forum.from = 0; }
+      // The search covers the newest message it returned, never the forum's newest (PCL-2436 comment bed28c2c).
+      forum.covered[kind] = std::max(forum.covered[kind], forum.top);
+      if (!kind && OwnNeeds(chat, 1)) OwnBegin(chat, 1);
       else
       {
         forum.passing = false;
+        forum.top = forum.floor = forum.from = 0;
+        changed = changed || !forum.complete;
         forum.complete = true;
-        forum.covered = std::max(forum.covered, forum.top);
-        forum.from = 0;
-        changed = true;
-        OwnProof("pass\t" + std::to_string(chat) + "\tcovered=" + std::to_string(forum.covered) + "\tmine=" + std::to_string(forum.mine.size()));
+        OwnProof("pass\t" + std::to_string(chat) + "\tcovered_own=" + std::to_string(forum.covered[0]) + "\tcovered_mentions=" +
+                 std::to_string(forum.covered[1]) + "\tmine=" + std::to_string(forum.mine.size()));
       }
     }
     else forum.from = next;
