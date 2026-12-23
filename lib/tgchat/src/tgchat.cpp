@@ -258,6 +258,8 @@ private:
   void CountMuteChanged(int64_t chat);
   void CountScopeMuted(int32_t scope, bool muted);
   bool CountReplyPage(int64_t chat, int32_t topic);
+  void CountChatMentions(int64_t chat, int32_t mentions);
+  void CountTopicRead(int64_t chat, int32_t topic);
   std::string MessageChatId(const td::td_api::message& message);
   std::map<std::pair<std::string, std::string>, std::string> m_MessageTopics;
   template<class T> void TopicUpdate(std::shared_ptr<ServiceMessage> event)
@@ -2566,16 +2568,12 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [this](td::td_api::updateChatUnreadMentionCount& update)
   {
     // PCL-2294: the chat's unread mention count, which moves when a mention arrives or is read.
-    const auto counts = m_Counts.find({update.chat_id_, 0});
-    if (counts != m_Counts.end() && counts->second.known && CountMentions(update.chat_id_, 0, update.unread_mention_count_))
-      CountSend(update.chat_id_, 0, 0);
+    CountChatMentions(update.chat_id_, update.unread_mention_count_);
   },
   [this](td::td_api::updateMessageMentionRead& update)
   {
     // PCL-2294: a mention was read; the update carries the chat's new count.
-    const auto counts = m_Counts.find({update.chat_id_, 0});
-    if (counts != m_Counts.end() && counts->second.known && CountMentions(update.chat_id_, 0, update.unread_mention_count_))
-      CountSend(update.chat_id_, 0, 0);
+    CountChatMentions(update.chat_id_, update.unread_mention_count_);
   },
   [this](td::td_api::updateDeleteMessages& delete_messages)
   {
@@ -2995,17 +2993,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       return;
     }
     counts.readInbox = update.last_read_inbox_message_id_;
-    SendQuery(td::td_api::make_object<td::td_api::getForumTopic>(chat, topic), [this, chat, topic](Object object)
-    {
-      // A failed request leaves the last unread count until the next update; there is no retry.
-      if (object->get_id() == td::td_api::forumTopic::ID)
-      {
-        const auto result = td::move_tl_object_as<td::td_api::forumTopic>(object);
-        CountRead(chat, topic, result->unread_count_, result->unread_mention_count_, result->notification_settings_.get());
-        m_Counts[{chat, topic}].readInbox = result->last_read_inbox_message_id_;
-      }
-      CountSend(chat, topic, 0);
-    });
+    CountTopicRead(chat, topic);
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
@@ -5214,6 +5202,41 @@ void TgChat::Impl::CountScopeMuted(int32_t scope, bool muted)
   for (const auto& entry : m_Counts)
     if (!entry.first.second && entry.second.scope == scope && entry.second.useDefaultMute) chats.push_back(entry.first.first);
   for (auto chat : chats) CountMuteChanged(chat);
+}
+
+// A chat's new unread mention count. When a forum's count drops, a mention in one of its topics was read, and TDLib
+// does not always say which: a mention read on another device moves the forum's count, while its topic's update
+// comes only when TDLib holds that topic's record (ForumTopicManager::on_topic_mention_count_changed). So each of
+// its topics that still counts a mention is asked again.
+void TgChat::Impl::CountChatMentions(int64_t chat, int32_t mentions)
+{
+  const auto found = m_Counts.find({chat, 0});
+  if (found == m_Counts.end() || !found->second.known) return;
+  const int32_t before = found->second.mentions;
+  const bool forum = found->second.forum;
+  if (!CountMentions(chat, 0, mentions)) return;
+  CountSend(chat, 0, 0);
+  if (!forum || mentions >= before) return;
+  std::vector<int32_t> topics;
+  for (auto it = m_Counts.upper_bound({chat, 0}); it != m_Counts.end() && it->first.first == chat; ++it)
+    if (it->second.known && it->second.mentions > 0) topics.push_back(it->first.second);
+  for (auto topic : topics) CountTopicRead(chat, topic);
+}
+
+// Asks Telegram for one forum topic and sends its counts. A failed request leaves the last counts until the next
+// update; there is no retry.
+void TgChat::Impl::CountTopicRead(int64_t chat, int32_t topic)
+{
+  SendQuery(td::td_api::make_object<td::td_api::getForumTopic>(chat, topic), [this, chat, topic](Object object)
+  {
+    if (object->get_id() == td::td_api::forumTopic::ID)
+    {
+      const auto result = td::move_tl_object_as<td::td_api::forumTopic>(object);
+      CountRead(chat, topic, result->unread_count_, result->unread_mention_count_, result->notification_settings_.get());
+      m_Counts[{chat, topic}].readInbox = result->last_read_inbox_message_id_;
+    }
+    CountSend(chat, topic, 0);
+  });
 }
 
 // One job of the own-topics queue: the conversation's newest unread mention or reply, one message, newest first.
