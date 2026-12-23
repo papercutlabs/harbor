@@ -71,7 +71,7 @@ static const int s_TdlibDate = 20261021;
 
 // PCL-2436's proof switch: 1 only in the build of the proof's test copy. It sets the own-topics search page to 3 messages
 // instead of 100 and writes the proof log, own-topics-proof.log in the profile folder. Released builds carry neither.
-#define HARBOR_OWN_TOPICS_PROOF 0
+#define HARBOR_OWN_TOPICS_PROOF 1
 // A proof log line, built only with the switch on: with it off the compiler drops the line and everything it builds.
 #define OWN_PROOF(line) do { if (HARBOR_OWN_TOPICS_PROOF) OwnProof(line); } while (0)
 static constexpr int32_t s_OwnPage = HARBOR_OWN_TOPICS_PROOF ? 3 : 100; // messages per own-topics search page
