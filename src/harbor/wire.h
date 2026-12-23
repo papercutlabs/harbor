@@ -559,6 +559,14 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       for (auto& t : n->topicIds) w.S(t);
       break;
     }
+    case ConversationCountsNotifyType:
+    {
+      auto n = std::static_pointer_cast<ConversationCountsNotify>(p);
+      w.U32((uint32_t)n->counts.size());
+      for (auto& c : n->counts)
+      { w.S(c.id); w.I32(c.unread); w.I32(c.mentions); w.B(c.muted); w.S(c.reply); w.B(c.replyNative); }
+      break;
+    }
     default:
       return false; // not consumed by Harbor windows
   }
@@ -725,6 +733,19 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
       auto n = std::make_shared<ForumOwnTopicsNotify>(profileId);
       n->chatId = r.S(); n->complete = r.B();
       for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i) n->topicIds.push_back(r.S());
+      p = n;
+      break;
+    }
+    case ConversationCountsNotifyType:
+    {
+      auto n = std::make_shared<ConversationCountsNotify>(profileId);
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i)
+      {
+        ConversationCounts counts;
+        counts.id = r.S(); counts.unread = r.I32(); counts.mentions = r.I32(); counts.muted = r.B();
+        counts.reply = r.S(); counts.replyNative = r.B();
+        n->counts.push_back(counts);
+      }
       p = n;
       break;
     }

@@ -1302,9 +1302,11 @@ Harbor::PublishConversationCatalogue()
   constexpr size_t sizeLimit = 8 * 1024 * 1024;
   std::string catalogue = "pcl.harbor.conversations.v1\n";
   // v3: first one line per Telegram folder, "folder", hex(profile), the folder's number and hex(its name), in Telegram's
-  // order; then the chat rows, which carry the chat's folder numbers, comma-separated (Duet's Show Chats From), and
-  // last, for a forum topic, 1 when it is the account's own, 0 when the forum's searches found it is not, and empty
-  // when that is not known (PCL-2436)
+  // order; then the chat rows, which carry the chat's folder numbers, comma-separated (Duet's Show Chats From); for a
+  // forum topic, 1 when it is the account's own, 0 when the forum's searches found it is not, and empty when that is
+  // not known (PCL-2436); and last Telegram's unread count, unread mention count, mute (1 or 0) and hex preview of the
+  // newest unread mention or reply, each empty when not known (PCL-2294). Wherever the counts are known, the unread
+  // field is read from the unread count.
   std::string snapshot = "pcl.harbor.picker.v3\n";
   std::map<std::string, std::string> chatFolders; // Key(profile, chat) -> its folder numbers
   for (const auto& profile : m_ChatFolders)
@@ -1341,9 +1343,12 @@ Harbor::PublishConversationCatalogue()
       const auto folders = chatFolders.find(Key(c.profile, base));
       const auto own = topic ? m_OwnTopics.find(Key(c.profile, base)) : m_OwnTopics.end();
       const char* mine = own == m_OwnTopics.end() ? "" : own->second.second.count(c.id) ? "1" : own->second.first ? "0" : "";
-      snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
+      const bool unread = c.counted ? c.unreadCount > 0 : c.unread;
+      snapshot += row + '\t' + (unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
         (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (folders == chatFolders.end() ? "" : folders->second) + '\t' +
-        mine + '\n';
+        mine + '\t' + (c.counted ? std::to_string(c.unreadCount) : std::string()) + '\t' +
+        (c.counted ? std::to_string(c.mentionCount) : std::string()) + '\t' + (c.counted ? (c.muted ? "1" : "0") : "") + '\t' +
+        (c.counted && !c.mentionPreview.empty() ? StrUtil::StrToHex(DuetPickerPreview(c.mentionPreview, c.mentionPreviewNative)) : std::string()) + '\n';
     }
   }
   PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
@@ -1879,6 +1884,28 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       if (known != state)
       {
         known = std::move(state);
+        if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
+      break;
+    }
+    case ConversationCountsNotifyType:
+    {
+      // A conversation this window has not listed yet is skipped: its own details bring its counts with them.
+      auto n = std::static_pointer_cast<ConversationCountsNotify>(e);
+      for (const auto& counts : n->counts)
+      {
+        auto chat = m_Chats.find(Key(p, counts.id));
+        if (chat == m_Chats.end()) continue;
+        auto& c = chat->second;
+        if (c.counted && c.unreadCount == counts.unread && c.mentionCount == counts.mentions && c.muted == counts.muted &&
+            c.mentionPreview == counts.reply && c.mentionPreviewNative == counts.replyNative)
+          continue;
+        c.counted = true;
+        c.unreadCount = counts.unread;
+        c.mentionCount = counts.mentions;
+        c.muted = counts.muted;
+        c.mentionPreview = counts.reply;
+        c.mentionPreviewNative = counts.replyNative;
         if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
       }
       break;

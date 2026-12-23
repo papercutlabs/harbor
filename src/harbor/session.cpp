@@ -281,6 +281,10 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // 0.1.47 appends the ForumOwnTopics notify: which topics of a forum are the account's own, for Duet's ⌘K (PCL-2436).
   // Every other message keeps the 0.1.46 contract. An older backend never sends it, so its windows leave the picker
   // rows' own-topic field empty and Duet lists every topic until it restarts.
+  // 0.1.48 appends the ConversationCounts notify: each chat's and topic's unread and unread mention counts, its mute and
+  // its newest unread mention's preview, for Duet's Waiting on you (PCL-2294). Every other message keeps the 0.1.47
+  // contract. An older backend never sends it, so its windows leave the picker rows' four count fields empty until it
+  // restarts.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -342,7 +346,13 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
                                   p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
                                   p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42" ||
                                   p_Backend == "0.1.43" || p_Backend == "0.1.44" || p_Backend == "0.1.45" ||
-                                  p_Backend == "0.1.46"));
+                                  p_Backend == "0.1.46")) ||
+         (p_Client == "0.1.48" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
+                                  p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42" ||
+                                  p_Backend == "0.1.43" || p_Backend == "0.1.44" || p_Backend == "0.1.45" ||
+                                  p_Backend == "0.1.46" || p_Backend == "0.1.47"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -1019,7 +1029,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
       case UpdatePinNotifyType: case PersonChatNotifyType: case ForumTopicStateNotifyType: case ChatFoldersNotifyType:
-      case ForumOwnTopicsNotifyType:
+      case ForumOwnTopicsNotifyType: case ConversationCountsNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)
