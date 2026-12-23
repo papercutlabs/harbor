@@ -614,7 +614,8 @@ bool TgChat::Impl::Login()
     m_ServiceThread = std::thread(&TgChat::Impl::ProcessService, this);
 #if HARBOR_OWN_TOPICS_PROOF
     // PCL-2436 proof only: cut and restore this copy's own Telegram connection, and no other process's, by TDLib's network
-    // type. A line "none" or "other" written to the pipe own-topics-net in the profile folder sets it.
+    // type. A line "none" or "other" written to the pipe own-topics-net in the profile folder sets it, and "logout" ends
+    // this copy's session through TDLib's logOut.
     std::thread([this]()
     {
       const std::string path = m_ProfileDir + "/own-topics-net";
@@ -625,6 +626,16 @@ bool TgChat::Impl::Login()
         std::ifstream pipe(path);
         for (std::string line; std::getline(pipe, line);)
         {
+          if (line == "logout")
+          {
+            // The proof's teardown: this copy ends its own Telegram session, so no session it made outlives the test.
+            OwnProof("logout\tsent");
+            SendQuery(td::td_api::make_object<td::td_api::logOut>(), [this](Object object)
+            {
+              OwnProof(std::string("logout\t") + (object->get_id() == td::td_api::ok::ID ? "ok" : "error " + td::td_api::to_string(object)));
+            });
+            continue;
+          }
           td::td_api::object_ptr<td::td_api::NetworkType> type;
           if (line == "none") type = td::td_api::make_object<td::td_api::networkTypeNone>();
           else if (line == "other") type = td::td_api::make_object<td::td_api::networkTypeOther>();
