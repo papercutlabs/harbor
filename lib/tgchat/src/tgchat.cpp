@@ -72,6 +72,10 @@ static const int s_TdlibDate = 20261021;
 // PCL-2436's proof switch: 1 only in the build of the proof's test copy. It writes the proof log, own-topics-proof.log in
 // the profile folder, and runs own topics on any account. Released builds carry neither.
 #define HARBOR_OWN_TOPICS_PROOF 0
+// PCL-2436 proof builds only: the pipe own-topics-net in the profile folder ("none", "other", "logout"), whose lines and
+// every searchChatMessages query this backend sends go to Harbor's log.txt. 1 in every proof build, with the switch above
+// on or off; never in a released build.
+#define HARBOR_OWN_TOPICS_PIPE 1
 // A proof log line, built only with the switch on: with it off the compiler drops the line and everything it builds.
 #define OWN_PROOF(line) do { if (HARBOR_OWN_TOPICS_PROOF) OwnProof(line); } while (0)
 static constexpr int32_t s_OwnPage = 100; // messages per own-topics search page
@@ -611,12 +615,13 @@ bool TgChat::Impl::Login()
 
     Init();
     m_ServiceThread = std::thread(&TgChat::Impl::ProcessService, this);
-#if HARBOR_OWN_TOPICS_PROOF
+#if HARBOR_OWN_TOPICS_PIPE
     // PCL-2436 proof only: cut and restore this copy's own Telegram connection, and no other process's, by TDLib's network
     // type. A line "none" or "other" written to the pipe own-topics-net in the profile folder sets it, and "logout" ends
     // this copy's session through TDLib's logOut.
     std::thread([this]()
     {
+      const auto note = [this](const std::string& line) { LOG_INFO("PCL-2436 pipe: %s", line.c_str()); OwnProof(line); };
       const std::string path = m_ProfileDir + "/own-topics-net";
       unlink(path.c_str());
       if (mkfifo(path.c_str(), 0600) != 0) return;
@@ -628,10 +633,10 @@ bool TgChat::Impl::Login()
           if (line == "logout")
           {
             // The proof's teardown: this copy ends its own Telegram session, so no session it made outlives the test.
-            OwnProof("logout\tsent");
-            SendQuery(td::td_api::make_object<td::td_api::logOut>(), [this](Object object)
+            note("logout\tsent");
+            SendQuery(td::td_api::make_object<td::td_api::logOut>(), [note](Object object)
             {
-              OwnProof(std::string("logout\t") + (object->get_id() == td::td_api::ok::ID ? "ok" : "error " + td::td_api::to_string(object)));
+              note(std::string("logout\t") + (object->get_id() == td::td_api::ok::ID ? "ok" : "error " + td::td_api::to_string(object)));
             });
             continue;
           }
@@ -639,7 +644,7 @@ bool TgChat::Impl::Login()
           if (line == "none") type = td::td_api::make_object<td::td_api::networkTypeNone>();
           else if (line == "other") type = td::td_api::make_object<td::td_api::networkTypeOther>();
           else continue;
-          OwnProof("network\t" + line);
+          note("network\t" + line);
           SendQuery(td::td_api::make_object<td::td_api::setNetworkType>(std::move(type)), nullptr);
         }
       }
@@ -3495,6 +3500,10 @@ void TgChat::Impl::SendQuery(td::td_api::object_ptr<td::td_api::Function> f,
                              std::function<void(Object)> handler)
 {
   auto request_id = GetNextQueryId();
+#if HARBOR_OWN_TOPICS_PIPE
+  if (f && f->get_id() == td::td_api::searchChatMessages::ID)
+    LOG_INFO("PCL-2436 pipe: searchChatMessages sent, chat %lld", (long long)static_cast<const td::td_api::searchChatMessages&>(*f).chat_id_);
+#endif
   if (handler)
   {
     std::unique_lock<std::mutex> lock(m_HandlersMutex);
