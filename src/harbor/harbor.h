@@ -267,6 +267,9 @@ private:
   bool m_ConversationCatalogueDirty = false;
   // Each profile's Telegram folders in Telegram's order, with the chats in each, as the backend last sent them whole
   std::map<std::string, std::vector<ChatFolder>> m_ChatFolders;
+  // Each forum's own topics as the backend last sent them (PCL-2436), by Key(profile, forum chat id): whether its
+  // searches reached the forum's start, and the conversation ids of the account's own topics
+  std::map<std::string, std::pair<bool, std::set<std::string>>> m_OwnTopics;
   void Merge(Conversation&, const std::vector<ChatMessage>&, bool outOfSequence = false);
   bool OpenChat(const std::string&);
   void Fetch(Conversation&, bool older = false, bool automatic = false);

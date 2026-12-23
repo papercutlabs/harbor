@@ -38,3 +38,7 @@ Source: PCL-2275, Teren’s report in Telegram 14260 that typing "sbf" in ⌘K l
 15. Tell Duet, in the picker file it reads, the account's Telegram folders by number and name and which folders each chat is in, kept current as chats join or leave a folder while Harbor runs, so Duet's ⌘K can list only the chats of the folder its user picks.
 
 Source: PCL-2239, Amelia's request in Donna DM 999 (relayed in Donna CNS b86abd72): "i want to structure it such that duet only shows my pcl chats and not my personal ones is that possible".
+
+16. Tell Duet, in the picker file it reads, which forum topics are the account's own: topics where it wrote a message, or where a message tags it or replies to it, found from Telegram's search of the whole forum and kept current while Harbor runs, so Duet's ⌘K can list only the account's own topics while nothing is typed. A topic not known yet is listed, so a search that fails or has not finished hides nothing.
+
+Source: PCL-2436, Teren's "go 2" in Duet lead thread 2822 message 14465, choosing that the list holds only his topics, and message 14466, that searching still finds every topic.

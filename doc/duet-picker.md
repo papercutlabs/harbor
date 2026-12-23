@@ -23,3 +23,9 @@ slots\t1,2
 The separators shown as `\t` are literal tab characters. `ready\t0` disables assignments while preserving float selection. The CLI rereads this context when showing destinations or receiving a destination digit. The app retains and applies its first displayed slot revisions through its existing assignment operation; this file supplies availability rather than inventing revisions.
 
 `--picker-preview-lines 1` or `2` controls the preview rows. The terminal’s own foreground and background remain in effect. Normal chat windows retain their existing appearance.
+
+## The picker file
+
+Under the Duet catalogue environment, Harbor also writes `pcl.harbor.picker.v3` to the path in `DUET_HARBOR_PICKER_SNAPSHOT`, which Duet reads for ⌘K. After the header come one `folder` line per Telegram folder (hex profile, the folder's number and hex name, in Telegram's order), then one row per chat: hex profile, chat id, topic id (0 for none), last activity in ms, hex name, hex room, unread, hex preview, person, pinned, and the chat's folder numbers, comma-separated (PCL-2239).
+
+Since 0.1.47 each row ends with one more field, for a forum topic: 1 when it is the account's own (it wrote there, or a message there tags it or replies to it), 0 when Harbor's searches of the whole forum found it is not, and empty when that is not known yet; other rows leave it empty (PCL-2436, Teren's messages 14465 and 14466 in the Duet lead's thread 2822). A reader takes a row without it as not known, because an older Harbor backend can outlive a Duet update and keep writing rows without it.

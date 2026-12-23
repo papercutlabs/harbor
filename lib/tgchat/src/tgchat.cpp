@@ -17,11 +17,14 @@
 #include <cctype>
 #include <cstdint>
 #include <ctime>
+#include <deque>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -65,6 +68,10 @@
 // #define SIMULATED_SPONSORED_MESSAGES
 
 static const int s_TdlibDate = 20261021;
+
+// PCL-2436's proof switch: 1 only in the build of the proof's test copy. It sets the own-topics search page to 3 messages
+// instead of 100 and writes the proof log, own-topics-proof.log in the profile folder. Released builds carry neither.
+#define HARBOR_OWN_TOPICS_PROOF 0
 
 using TelegramForum::ChatNumber;
 using TelegramForum::TopicNumber;
@@ -146,6 +153,48 @@ private:
   std::set<std::pair<int64_t, uint64_t>> m_TopicsFetching;
   std::map<std::pair<int64_t, uint64_t>, std::set<std::tuple<int32_t, int64_t, int32_t>>> m_TopicOffsets;
   void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0, uint64_t requestId = 0);
+  // PCL-2436: which forum topics are the account's own, for Duet's ⌘K. A topic is when the account wrote there (a
+  // message that is not a service message) or a message there tags it or replies to it. Two Telegram searches per forum
+  // find them, the account's own messages and the messages that mention it, paged from the newest message to the start
+  // of the forum's history; the record is kept in the profile folder, so a restart costs nothing. While the backend
+  // runs, each new message and each topic's unread mention count mark a topic with no search. When the backend starts,
+  // and when the connection is ready again, a forum whose newest message is newer than the searches covered gets one
+  // more pair, which stops at the first message they already covered. One search is in flight at a time, for the whole
+  // account. A failed or refused page leaves the forum's progress where it stopped, for the next start or reconnect.
+  // Response thread only, after LoadProfile.
+  struct OwnForum
+  {
+    std::set<int32_t> mine;
+    bool complete = false; // the searches reached the start of the forum's history
+    int64_t covered = 0; // every message up to this one is covered by both searches, once complete
+    // A pass under way, kept so one stopped by a failure goes on where it stopped: the forum's newest message when it
+    // began (covered becomes this), the newest message the last pass covered (it stops there; 0 for the whole history),
+    // the search (0 the account's messages, 1 the messages that mention it) and where its next page starts (0: newest).
+    bool passing = false;
+    int64_t top = 0, floor = 0, from = 0;
+    int32_t kind = 0;
+    int32_t pages = 0, found = 0; // this search's pages and messages so far in this run, for the proof log
+  };
+  std::map<int64_t, OwnForum> m_OwnForums;
+  std::map<int64_t, int64_t> m_ForumNewest; // forum -> its newest message id this backend has seen
+  std::set<int64_t> m_OwnStarted; // forums checked at this run's start, after their topics were first read
+  std::deque<int64_t> m_OwnQueue;
+  std::set<int64_t> m_OwnQueued;
+  bool m_OwnInFlight = false;
+  bool m_OwnReady = false; // Telegram's connection is ready
+  bool m_OwnWasReady = false;
+  int64_t m_OwnNotBefore = 0; // Telegram's flood wait: no search before this time
+  std::string OwnPath() const { return m_ProfileDir + "/own-topics.tsv"; }
+  void OwnLoad();
+  void OwnSave();
+  void OwnCheck(int64_t chat);
+  void OwnPump();
+  void OwnPage(int64_t chat);
+  bool OwnAdd(int64_t chat, int32_t topic, const std::string& why);
+  void OwnMark(int64_t chat, int32_t topic, const std::string& why);
+  void OwnFromMessage(const td::td_api::message& message);
+  void OwnNotify(int64_t chat, uint64_t requestId);
+  void OwnProof(const std::string& line);
   std::string MessageChatId(const td::td_api::message& message);
   std::map<std::pair<std::string, std::string>, std::string> m_MessageTopics;
   template<class T> void TopicUpdate(std::shared_ptr<ServiceMessage> event)
@@ -504,6 +553,7 @@ bool TgChat::Impl::LoadProfile(const std::string& p_ProfilesDir, const std::stri
   }
 
   InitConfig();
+  OwnLoad();
 
   return true;
 }
@@ -2301,6 +2351,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     // there is not live. Any other chat's new message is live, as in 0.1.44.
     const bool replayable = message->chat_id_ <= -1000000000000ll;
     if (!replayable || (message->date_ >= m_RunStart)) m_LiveMessageChats.insert(message->chat_id_);
+    if (m_IncludeForumTopics) OwnFromMessage(*message);
     if (!MayMakeRow(message->chat_id_)) return;
 
     ChatMessage chatMessage;
@@ -2335,6 +2386,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     const uint64_t requestId = TakePendingSend(update_message_send_succeeded.message_->chat_id_,
                     update_message_send_succeeded.old_message_id_);
+    if (m_IncludeForumTopics) OwnFromMessage(*update_message_send_succeeded.message_);
     // TDLib replaces the local pending id with a permanent server id. History
     // may have exposed that pending id before the send completed.
     auto removed = std::make_shared<DeleteMessageNotify>(m_ProfileId);
@@ -2487,6 +2539,21 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [this](td::td_api::updateConnectionState& connection_state)
   {
     if (!connection_state.state_) return;
+    // PCL-2436: the first ready connection lets the own-topics searches run; each later one, after the connection was
+    // lost, checks every forum read this run for messages that arrived meanwhile.
+    const bool ready = connection_state.state_->get_id() == td::td_api::connectionStateReady::ID;
+    if (ready && !m_OwnReady)
+    {
+      m_OwnReady = true;
+      if (m_OwnWasReady)
+      {
+        OwnProof("reconnect");
+        for (auto chat : m_OwnStarted) OwnCheck(chat);
+      }
+      m_OwnWasReady = true;
+      OwnPump();
+    }
+    else if (!ready) m_OwnReady = false;
 
     if (connection_state.state_->get_id() == td::td_api::connectionStateWaitingForNetwork::ID)
     {
@@ -2786,6 +2853,8 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
              (position->order_ != 0);
     });
     SetMainListMember(update.chat_id_, inMainList);
+    if (update.last_message_ && m_ForumNewest.count(update.chat_id_) && !update.last_message_->sending_state_)
+      m_ForumNewest[update.chat_id_] = std::max(m_ForumNewest[update.chat_id_], update.last_message_->id_);
     if (m_IncludeForumTopics && MayMakeRow(update.chat_id_)) {
       auto request = std::make_shared<DeferGetChatDetailsRequest>();
       request->chatIds = {StrUtil::NumToHex(update.chat_id_)};
@@ -2795,6 +2864,11 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [](td::td_api::updateDiceEmojis&)
   {
     LOG_TRACE("update dice emojis");
+  },
+  [this](td::td_api::updateForumTopic& update)
+  {
+    // PCL-2436: a topic with an unread mention or reply of the account is its own.
+    if (m_IncludeForumTopics && update.unread_mention_count_ > 0) OwnMark(update.chat_id_, update.forum_topic_id_, "unread mention count");
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
@@ -2930,6 +3004,7 @@ void TgChat::Impl::OnAuthStateUpdate()
 
         auto user_ = td::move_tl_object_as<td::td_api::user>(object);
         m_SelfUserId = user_->id_;
+        OwnPump();
 
         if (m_ContactInfos.count(m_SelfUserId))
         {
@@ -4512,7 +4587,11 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
   if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); return; }
   auto request = td::td_api::make_object<td::td_api::getForumTopics>(chat, "", date, message, topic, 100);
   SendQuery(std::move(request), [this, chat, title, key, requestId](Object object) {
-    if (object->get_id() != td::td_api::forumTopics::ID) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); return; }
+    if (object->get_id() != td::td_api::forumTopics::ID) {
+      m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
+      if (m_OwnStarted.insert(chat).second) OwnCheck(chat);
+      return;
+    }
     auto result = td::move_tl_object_as<td::td_api::forumTopics>(object);
     auto names = std::make_shared<NewContactsNotify>(m_ProfileId);
     auto chats = std::make_shared<NewChatsNotify>(m_ProfileId);
@@ -4521,8 +4600,11 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     names->requestId = requestId;
     chats->requestId = requestId;
     states->requestId = requestId;
+    bool marked = false;
     for (auto& topic : result->topics_) {
       if (!topic->info_) continue;
+      if (topic->last_message_) m_ForumNewest[chat] = std::max(m_ForumNewest[chat], topic->last_message_->id_);
+      if (topic->unread_mention_count_ > 0) marked = OwnAdd(chat, topic->info_->forum_topic_id_, "unread mention count") || marked;
       ContactInfo contact;
       contact.id = ConversationId(chat, topic->info_->forum_topic_id_);
       contact.name = title + " > " + topic->info_->name_;
@@ -4540,9 +4622,303 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     CallMessageHandler(names);
     CallMessageHandler(chats);
     if (!states->closed.empty()) CallMessageHandler(states);
+    // A topic marked here is told to every window; otherwise the forum's record goes to the window that asked, beside
+    // the closed flags (PCL-2436).
+    if (marked) OwnSave();
+    OwnNotify(chat, marked ? 0 : requestId);
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
       FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
-    else { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); }
+    else {
+      m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
+      if (m_OwnStarted.insert(chat).second) OwnCheck(chat);
+    }
+  });
+}
+
+namespace
+{
+// A service message, such as "topic created" or a pin, is not writing in a topic (PCL-2436).
+bool OwnIsService(const td::td_api::MessageContent* content)
+{
+  if (!content) return true;
+  switch (content->get_id())
+  {
+    case td::td_api::messageForumTopicCreated::ID: case td::td_api::messageForumTopicEdited::ID:
+    case td::td_api::messageForumTopicIsClosedToggled::ID: case td::td_api::messageForumTopicIsHiddenToggled::ID:
+    case td::td_api::messagePinMessage::ID: case td::td_api::messageChatAddMembers::ID:
+    case td::td_api::messageChatJoinByLink::ID: case td::td_api::messageChatJoinByRequest::ID:
+    case td::td_api::messageChatDeleteMember::ID: case td::td_api::messageChatChangeTitle::ID:
+    case td::td_api::messageChatChangePhoto::ID: case td::td_api::messageChatDeletePhoto::ID:
+    case td::td_api::messageChatUpgradeTo::ID: case td::td_api::messageChatUpgradeFrom::ID:
+    case td::td_api::messageBasicGroupChatCreate::ID: case td::td_api::messageSupergroupChatCreate::ID:
+    case td::td_api::messageChatSetTheme::ID: case td::td_api::messageChatSetBackground::ID:
+    case td::td_api::messageChatSetMessageAutoDeleteTime::ID: case td::td_api::messageChatBoost::ID:
+    case td::td_api::messageChatHasProtectedContentToggled::ID: case td::td_api::messageChatOwnerLeft::ID:
+    case td::td_api::messageChatOwnerChanged::ID: case td::td_api::messageScreenshotTaken::ID:
+    case td::td_api::messageContactRegistered::ID: case td::td_api::messageCustomServiceAction::ID:
+    case td::td_api::messageVideoChatScheduled::ID: case td::td_api::messageVideoChatStarted::ID:
+    case td::td_api::messageVideoChatEnded::ID: case td::td_api::messageInviteVideoChatParticipants::ID:
+    case td::td_api::messageBotWriteAccessAllowed::ID: case td::td_api::messageProximityAlertTriggered::ID:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// The forum topic a supergroup message is in, or 0: TDLib gives every forum message one, the General topic's being 1.
+int32_t OwnTopicOf(const td::td_api::message& message)
+{
+  if (message.chat_id_ > -1000000000000ll || !message.topic_id_ || message.topic_id_->get_id() != td::td_api::messageTopicForum::ID)
+    return 0;
+  return static_cast<const td::td_api::messageTopicForum&>(*message.topic_id_).forum_topic_id_;
+}
+}
+
+void TgChat::Impl::OwnProof(const std::string& line)
+{
+#if HARBOR_OWN_TOPICS_PROOF
+  // No message text: ids, topics, senders and kinds only.
+  if (m_ProfileDir.empty()) return;
+  const int fd = open((m_ProfileDir + "/own-topics-proof.log").c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+  if (fd < 0) return;
+  const std::string row = std::to_string(TimeUtil::GetCurrentTimeMSec()) + "\t" + line + "\n";
+  (void)!write(fd, row.data(), row.size());
+  close(fd);
+#else
+  (void)line;
+#endif
+}
+
+void TgChat::Impl::OwnLoad()
+{
+  m_OwnForums.clear();
+  std::ifstream file(OwnPath());
+  std::string line;
+  if (!std::getline(file, line) || line != "pcl.harbor.own-topics.v1") return;
+  // chat, complete, covered, passing, top, floor, kind, from, own topics comma-separated
+  while (std::getline(file, line))
+  {
+    std::vector<std::string> fields;
+    std::istringstream row(line);
+    for (std::string field; std::getline(row, field, '\t');) fields.push_back(field);
+    if (fields.size() == 8) fields.push_back("");
+    if (fields.size() != 9) continue;
+    try
+    {
+      OwnForum forum;
+      const int64_t chat = std::stoll(fields[0]);
+      forum.complete = fields[1] == "1";
+      forum.covered = std::stoll(fields[2]);
+      forum.passing = fields[3] == "1";
+      forum.top = std::stoll(fields[4]);
+      forum.floor = std::stoll(fields[5]);
+      forum.kind = std::stoi(fields[6]);
+      forum.from = std::stoll(fields[7]);
+      std::istringstream topics(fields[8]);
+      for (std::string topic; std::getline(topics, topic, ',');) if (!topic.empty()) forum.mine.insert(std::stoi(topic));
+      m_OwnForums[chat] = forum;
+    }
+    catch (...)
+    {
+    }
+  }
+}
+
+void TgChat::Impl::OwnSave()
+{
+  if (m_ProfileDir.empty()) return;
+  std::string body = "pcl.harbor.own-topics.v1\n";
+  for (const auto& entry : m_OwnForums)
+  {
+    const auto& f = entry.second;
+    std::string mine;
+    for (auto topic : f.mine) mine += (mine.empty() ? "" : ",") + std::to_string(topic);
+    body += std::to_string(entry.first) + '\t' + (f.complete ? "1" : "0") + '\t' + std::to_string(f.covered) + '\t' +
+      (f.passing ? "1" : "0") + '\t' + std::to_string(f.top) + '\t' + std::to_string(f.floor) + '\t' +
+      std::to_string(f.kind) + '\t' + std::to_string(f.from) + '\t' + mine + '\n';
+  }
+  const auto path = OwnPath();
+  const auto temporary = path + ".tmp";
+  const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return;
+  size_t offset = 0;
+  while (offset < body.size())
+  {
+    const auto n = write(fd, body.data() + offset, body.size() - offset);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    offset += size_t(n);
+  }
+  if (close(fd) == 0 && offset == body.size()) rename(temporary.c_str(), path.c_str());
+  else unlink(temporary.c_str());
+}
+
+void TgChat::Impl::OwnNotify(int64_t chat, uint64_t requestId)
+{
+  const auto found = m_OwnForums.find(chat);
+  if (found == m_OwnForums.end()) return;
+  auto notify = std::make_shared<ForumOwnTopicsNotify>(m_ProfileId);
+  notify->requestId = requestId;
+  notify->chatId = StrUtil::NumToHex(chat);
+  notify->complete = found->second.complete;
+  for (auto topic : found->second.mine) notify->topicIds.push_back(ConversationId(chat, topic));
+  CallMessageHandler(notify);
+}
+
+bool TgChat::Impl::OwnAdd(int64_t chat, int32_t topic, const std::string& why)
+{
+  if (!topic || !m_OwnForums[chat].mine.insert(topic).second) return false;
+  OwnProof("mark\t" + std::to_string(chat) + "\t" + std::to_string(topic) + "\t" + why);
+  return true;
+}
+
+void TgChat::Impl::OwnMark(int64_t chat, int32_t topic, const std::string& why)
+{
+  if (!OwnAdd(chat, topic, why)) return;
+  OwnSave();
+  OwnNotify(chat, 0);
+}
+
+// A new message while the backend runs: it moves the forum's newest message, and marks its topic when the account sent
+// it or it mentions or replies to the account. No search is made.
+void TgChat::Impl::OwnFromMessage(const td::td_api::message& message)
+{
+  const int32_t topic = OwnTopicOf(message);
+  if (!topic || message.sending_state_) return;
+  auto& newest = m_ForumNewest[message.chat_id_];
+  newest = std::max(newest, message.id_);
+  if (OwnIsService(message.content_.get())) return;
+  if (message.is_outgoing_) OwnMark(message.chat_id_, topic, "new message sent by the account");
+  else if (message.contains_unread_mention_) OwnMark(message.chat_id_, topic, "new message that mentions or replies to the account");
+}
+
+// Queues a pass for the forum when it needs one: one under way goes on where it stopped; a forum never searched to its
+// start is searched whole; a complete forum whose newest message is newer than the searches covered is caught up.
+void TgChat::Impl::OwnCheck(int64_t chat)
+{
+  auto& forum = m_OwnForums[chat];
+  const int64_t newest = m_ForumNewest[chat];
+  std::string what = "none";
+  if (forum.passing) what = "resume";
+  else if (!forum.complete || newest > forum.covered)
+  {
+    what = forum.complete ? "catch-up" : "full";
+    forum.passing = true;
+    forum.top = newest;
+    forum.floor = forum.complete ? forum.covered : 0;
+    forum.kind = 0;
+    forum.from = 0;
+    OwnSave();
+  }
+  OwnProof("check\t" + std::to_string(chat) + "\tnewest=" + std::to_string(newest) + "\tcovered=" + std::to_string(forum.covered) +
+           "\tcomplete=" + (forum.complete ? "1" : "0") + "\t" + what);
+  if (forum.passing && m_OwnQueued.insert(chat).second) m_OwnQueue.push_back(chat);
+  OwnPump();
+}
+
+void TgChat::Impl::OwnPump()
+{
+  if (m_OwnInFlight || !m_OwnReady || !m_SelfUserId || std::time(nullptr) < m_OwnNotBefore) return;
+  while (!m_OwnQueue.empty())
+  {
+    const int64_t chat = m_OwnQueue.front();
+    m_OwnQueue.pop_front();
+    m_OwnQueued.erase(chat);
+    if (m_OwnForums[chat].passing) { OwnPage(chat); return; }
+  }
+}
+
+void TgChat::Impl::OwnPage(int64_t chat)
+{
+  auto& forum = m_OwnForums[chat];
+  const int32_t kind = forum.kind;
+  const int64_t from = forum.from;
+  if (!from) forum.pages = forum.found = 0;
+  auto request = td::td_api::make_object<td::td_api::searchChatMessages>();
+  request->chat_id_ = chat;
+  request->query_ = "";
+  request->from_message_id_ = from;
+  request->offset_ = 0;
+  request->limit_ = HARBOR_OWN_TOPICS_PROOF ? 3 : 100;
+  if (kind == 0) request->sender_id_ = td::td_api::make_object<td::td_api::messageSenderUser>(m_SelfUserId);
+  else request->filter_ = td::td_api::make_object<td::td_api::searchMessagesFilterMention>();
+  OwnProof("search\t" + std::to_string(chat) + "\t" + (kind ? "mentions" : "own") + "\tfrom=" + std::to_string(from) +
+           "\tfloor=" + std::to_string(forum.floor) + "\ttop=" + std::to_string(forum.top));
+  m_OwnInFlight = true;
+  SendQuery(std::move(request), [this, chat, kind](Object object)
+  {
+    m_OwnInFlight = false;
+    auto& forum = m_OwnForums[chat];
+    const std::string head = std::to_string(chat) + "\t" + (kind ? "mentions" : "own");
+    if (object->get_id() != td::td_api::foundChatMessages::ID)
+    {
+      // Progress stays where it stopped; the next start or reconnect asks again. A flood wait holds every search.
+      std::string error = "not found";
+      if (object->get_id() == td::td_api::error::ID)
+      {
+        const auto& failure = static_cast<const td::td_api::error&>(*object);
+        error = std::to_string(failure.code_) + " " + failure.message_;
+        const auto after = failure.message_.find("retry after ");
+        if (failure.code_ == 429)
+        {
+          int64_t wait = 0;
+          try { wait = after == std::string::npos ? 0 : std::stoll(failure.message_.substr(after + 12)); } catch (...) { }
+          m_OwnNotBefore = std::time(nullptr) + std::max<int64_t>(wait, 1);
+        }
+      }
+      OwnProof("error\t" + head + "\t" + error);
+      OwnPump();
+      return;
+    }
+    auto result = td::move_tl_object_as<td::td_api::foundChatMessages>(object);
+    forum.pages++;
+    forum.found += int32_t(result->messages_.size());
+    bool reached = false, changed = false;
+    for (const auto& message : result->messages_)
+    {
+      if (!message) continue;
+      const int32_t topic = OwnTopicOf(*message);
+      const bool service = OwnIsService(message->content_.get());
+      const bool covered = forum.floor && message->id_ <= forum.floor;
+      int64_t sender = 0;
+      if (message->sender_id_ && message->sender_id_->get_id() == td::td_api::messageSenderUser::ID)
+        sender = static_cast<const td::td_api::messageSenderUser&>(*message->sender_id_).user_id_;
+      else if (message->sender_id_ && message->sender_id_->get_id() == td::td_api::messageSenderChat::ID)
+        sender = static_cast<const td::td_api::messageSenderChat&>(*message->sender_id_).chat_id_;
+      OwnProof("message\t" + head + "\tid=" + std::to_string(message->id_) + "\ttopic=" + std::to_string(topic) + "\tsender=" +
+               std::to_string(sender) + "\tcontent=" + std::to_string(message->content_ ? message->content_->get_id() : 0) +
+               "\toutgoing=" + (message->is_outgoing_ ? "1" : "0") + "\t" +
+               (covered ? "skipped: already covered" : service ? "skipped: service message" : !topic ? "skipped: no topic" : "counted"));
+      // A whole-history pass learns the forum's newest message from its first page, when nothing newer was seen.
+      if (!kind && !forum.floor && forum.from == 0) forum.top = std::max(forum.top, message->id_);
+      if (covered) { reached = true; continue; }
+      if (!service && topic) changed = OwnAdd(chat, topic, kind ? "mentions search" : "own messages search") || changed;
+    }
+    const int64_t next = result->next_from_message_id_;
+    if (reached || !next || (forum.floor && next <= forum.floor))
+    {
+      OwnProof("done\t" + head + "\tpages=" + std::to_string(forum.pages) + "\tmessages=" + std::to_string(forum.found) +
+               "\tstop=" + (reached ? "covered message" : !next ? "start of history" : "next at or below covered"));
+      if (!kind) { forum.kind = 1; forum.from = 0; }
+      else
+      {
+        forum.passing = false;
+        forum.complete = true;
+        forum.covered = std::max(forum.covered, forum.top);
+        forum.from = 0;
+        changed = true;
+        OwnProof("pass\t" + std::to_string(chat) + "\tcovered=" + std::to_string(forum.covered) + "\tmine=" + std::to_string(forum.mine.size()));
+      }
+    }
+    else forum.from = next;
+    OwnSave();
+    if (changed) OwnNotify(chat, 0);
+    if (forum.passing && std::time(nullptr) >= m_OwnNotBefore && m_OwnReady) OwnPage(chat);
+    else
+    {
+      if (forum.passing && m_OwnQueued.insert(chat).second) m_OwnQueue.push_front(chat);
+      OwnPump();
+    }
   });
 }
 

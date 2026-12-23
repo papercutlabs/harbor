@@ -552,6 +552,13 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       }
       break;
     }
+    case ForumOwnTopicsNotifyType:
+    {
+      auto n = std::static_pointer_cast<ForumOwnTopicsNotify>(p);
+      w.S(n->chatId); w.B(n->complete); w.U32((uint32_t)n->topicIds.size());
+      for (auto& t : n->topicIds) w.S(t);
+      break;
+    }
     default:
       return false; // not consumed by Harbor windows
   }
@@ -710,6 +717,14 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
         for (uint32_t j = 0, d = r.Count(); r.ok && j < d; ++j) f.chatIds.push_back(r.S());
         n->folders.push_back(f);
       }
+      p = n;
+      break;
+    }
+    case ForumOwnTopicsNotifyType:
+    {
+      auto n = std::make_shared<ForumOwnTopicsNotify>(profileId);
+      n->chatId = r.S(); n->complete = r.B();
+      for (uint32_t i = 0, c = r.Count(); r.ok && i < c; ++i) n->topicIds.push_back(r.S());
       p = n;
       break;
     }
