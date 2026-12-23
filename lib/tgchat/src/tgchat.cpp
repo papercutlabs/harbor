@@ -75,6 +75,13 @@ static const int s_TdlibDate = 20261021;
 // A proof log line, built only with the switch on: with it off the compiler drops the line and everything it builds.
 #define OWN_PROOF(line) do { if (HARBOR_OWN_TOPICS_PROOF) OwnProof(line); } while (0)
 static constexpr int32_t s_OwnPage = HARBOR_OWN_TOPICS_PROOF ? 3 : 100; // messages per own-topics search page
+// The one account own topics are on for (PCL-2436, plan choice 7, branch 2): Teren's Telegram account, the same id as the
+// phone's OWN_TOPICS_ON_BY_DEFAULT_FOR. Off on every other account, Amelia's included, until Amelia says yes. Amelia is
+// asked once, through Donna, Amelia's door, because what Amelia's own chat list shows is Amelia's own direction and only
+// Teren asked for this (design principle 13, reason 3). Off, Harbor searches nothing, marks nothing, writes no
+// own-topics.tsv and publishes no own topics, so Duet lists every topic, as with Harbor 0.1.46. The proof build runs it on
+// any account.
+static constexpr int64_t s_OwnTopicsAccount = 276672685;
 
 using TelegramForum::ChatNumber;
 using TelegramForum::TopicNumber;
@@ -215,6 +222,8 @@ private:
   void OwnFromMessage(const td::td_api::message& message);
   void OwnNotify(int64_t chat, uint64_t requestId);
   void OwnProof(const std::string& line);
+  // Whether own topics run for the signed-in account; until getMe answers it is not known, and they do not run.
+  bool OwnOn() const { return HARBOR_OWN_TOPICS_PROOF || m_SelfUserId == s_OwnTopicsAccount; }
   std::string MessageChatId(const td::td_api::message& message);
   std::map<std::pair<std::string, std::string>, std::string> m_MessageTopics;
   template<class T> void TopicUpdate(std::shared_ptr<ServiceMessage> event)
@@ -2371,7 +2380,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     // there is not live. Any other chat's new message is live, as in 0.1.44.
     const bool replayable = message->chat_id_ <= -1000000000000ll;
     if (!replayable || (message->date_ >= m_RunStart)) m_LiveMessageChats.insert(message->chat_id_);
-    if (m_IncludeForumTopics) OwnFromMessage(*message);
+    if (m_IncludeForumTopics && OwnOn()) OwnFromMessage(*message);
     if (!MayMakeRow(message->chat_id_)) return;
 
     ChatMessage chatMessage;
@@ -2406,7 +2415,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     const uint64_t requestId = TakePendingSend(update_message_send_succeeded.message_->chat_id_,
                     update_message_send_succeeded.old_message_id_);
-    if (m_IncludeForumTopics) OwnFromMessage(*update_message_send_succeeded.message_);
+    if (m_IncludeForumTopics && OwnOn()) OwnFromMessage(*update_message_send_succeeded.message_);
     // TDLib replaces the local pending id with a permanent server id. History
     // may have exposed that pending id before the send completed.
     auto removed = std::make_shared<DeleteMessageNotify>(m_ProfileId);
@@ -2895,7 +2904,7 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [this](td::td_api::updateForumTopic& update)
   {
     // PCL-2436: a topic with an unread mention or reply of the account is its own.
-    if (m_IncludeForumTopics && update.unread_mention_count_ > 0) OwnMark(update.chat_id_, update.forum_topic_id_, "unread mention count");
+    if (m_IncludeForumTopics && OwnOn() && update.unread_mention_count_ > 0) OwnMark(update.chat_id_, update.forum_topic_id_, "unread mention count");
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
@@ -4616,7 +4625,7 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
   SendQuery(std::move(request), [this, chat, title, key, requestId](Object object) {
     if (object->get_id() != td::td_api::forumTopics::ID) {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
-      if (m_OwnStarted.insert(chat).second) OwnCheck(chat);
+      if (OwnOn() && m_OwnStarted.insert(chat).second) OwnCheck(chat);
       return;
     }
     auto result = td::move_tl_object_as<td::td_api::forumTopics>(object);
@@ -4628,10 +4637,11 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     chats->requestId = requestId;
     states->requestId = requestId;
     bool marked = false;
+    const bool own = OwnOn();
     for (auto& topic : result->topics_) {
       if (!topic->info_) continue;
       if (topic->last_message_) m_ForumNewest[chat] = std::max(m_ForumNewest[chat], topic->last_message_->id_);
-      if (topic->unread_mention_count_ > 0) marked = OwnAdd(chat, topic->info_->forum_topic_id_, "unread mention count") || marked;
+      if (own && topic->unread_mention_count_ > 0) marked = OwnAdd(chat, topic->info_->forum_topic_id_, "unread mention count") || marked;
       ContactInfo contact;
       contact.id = ConversationId(chat, topic->info_->forum_topic_id_);
       contact.name = title + " > " + topic->info_->name_;
@@ -4652,12 +4662,12 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     // A topic marked here is told to every window; otherwise the forum's record goes to the window that asked, beside
     // the closed flags (PCL-2436).
     if (marked) OwnSave();
-    OwnNotify(chat, marked ? 0 : requestId);
+    if (own) OwnNotify(chat, marked ? 0 : requestId);
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
       FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
     else {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
-      if (m_OwnStarted.insert(chat).second) OwnCheck(chat);
+      if (OwnOn() && m_OwnStarted.insert(chat).second) OwnCheck(chat);
     }
   });
 }
