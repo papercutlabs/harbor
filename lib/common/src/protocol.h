@@ -138,6 +138,7 @@ enum MessageType
   PersonChatNotifyType,
   ForumTopicStateNotifyType,
   ChatFoldersNotifyType,
+  ForumOwnTopicsNotifyType,
 };
 
 struct ContactInfo
@@ -893,6 +894,22 @@ public:
     : ServiceMessage(p_ProfileId) { }
   virtual MessageType GetMessageType() const { return ChatFoldersNotifyType; }
   std::vector<ChatFolder> folders;
+};
+
+// Which topics of one forum are the account's own (PCL-2436): it wrote there, or a message there tags it or replies to
+// it. `complete` says the backend's searches have reached the start of the forum's history, so a topic not in
+// `topicIds` is not the account's; until then a topic not in it is not known. The Telegram backend sends it when the
+// forum's record changes, and once per read of the forum's topics, with the first page's requestId. The forum is its chat
+// id; each topic is its conversation id.
+class ForumOwnTopicsNotify : public ServiceMessage
+{
+public:
+  explicit ForumOwnTopicsNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ForumOwnTopicsNotifyType; }
+  std::string chatId;
+  bool complete = false;
+  std::vector<std::string> topicIds;
 };
 
 class UpdateArchivedNotify : public ServiceMessage

@@ -278,6 +278,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // list every topic.
   // 0.1.46 appends the ChatFolders notify for Duet's Show Chats From; every other message keeps the 0.1.45 contract.
   // An older backend sends none, so its windows write no folders into Duet's picker file until it restarts.
+  // 0.1.47 appends the ForumOwnTopics notify: which topics of a forum are the account's own, for Duet's ⌘K (PCL-2436).
+  // Every other message keeps the 0.1.46 contract. An older backend never sends it, so its windows leave the picker
+  // rows' own-topic field empty and Duet lists every topic until it restarts.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -333,7 +336,13 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
                                   p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
                                   p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
                                   p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42" ||
-                                  p_Backend == "0.1.43" || p_Backend == "0.1.44" || p_Backend == "0.1.45"));
+                                  p_Backend == "0.1.43" || p_Backend == "0.1.44" || p_Backend == "0.1.45")) ||
+         (p_Client == "0.1.47" && (p_Backend == "0.1.31" || p_Backend == "0.1.32" || p_Backend == "0.1.33" ||
+                                  p_Backend == "0.1.34" || p_Backend == "0.1.35" || p_Backend == "0.1.36" ||
+                                  p_Backend == "0.1.37" || p_Backend == "0.1.38" || p_Backend == "0.1.39" ||
+                                  p_Backend == "0.1.40" || p_Backend == "0.1.41" || p_Backend == "0.1.42" ||
+                                  p_Backend == "0.1.43" || p_Backend == "0.1.44" || p_Backend == "0.1.45" ||
+                                  p_Backend == "0.1.46"));
 }
 
 // Window side ---------------------------------------------------------------------------------
@@ -1010,6 +1019,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
       case UpdatePinNotifyType: case PersonChatNotifyType: case ForumTopicStateNotifyType: case ChatFoldersNotifyType:
+      case ForumOwnTopicsNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)

@@ -1302,7 +1302,9 @@ Harbor::PublishConversationCatalogue()
   constexpr size_t sizeLimit = 8 * 1024 * 1024;
   std::string catalogue = "pcl.harbor.conversations.v1\n";
   // v3: first one line per Telegram folder, "folder", hex(profile), the folder's number and hex(its name), in Telegram's
-  // order; then the chat rows, which carry the chat's folder numbers last, comma-separated (Duet's Show Chats From)
+  // order; then the chat rows, which carry the chat's folder numbers, comma-separated (Duet's Show Chats From), and
+  // last, for a forum topic, 1 when it is the account's own, 0 when the forum's searches found it is not, and empty
+  // when that is not known (PCL-2436)
   std::string snapshot = "pcl.harbor.picker.v3\n";
   std::map<std::string, std::string> chatFolders; // Key(profile, chat) -> its folder numbers
   for (const auto& profile : m_ChatFolders)
@@ -1337,8 +1339,11 @@ Harbor::PublishConversationCatalogue()
     if (wantsPreview && snapshot.size() <= sizeLimit)
     {
       const auto folders = chatFolders.find(Key(c.profile, base));
+      const auto own = topic ? m_OwnTopics.find(Key(c.profile, base)) : m_OwnTopics.end();
+      const char* mine = own == m_OwnTopics.end() ? "" : own->second.second.count(c.id) ? "1" : own->second.first ? "0" : "";
       snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
-        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (folders == chatFolders.end() ? "" : folders->second) + '\n';
+        (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (folders == chatFolders.end() ? "" : folders->second) + '\t' +
+        mine + '\n';
     }
   }
   PublishDuetCatalogue(configured, std::move(catalogue), m_LastConversationCatalogue);
@@ -1864,6 +1869,18 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       auto n = std::static_pointer_cast<ChatFoldersNotify>(e);
       m_ChatFolders[p] = n->folders;
       if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      break;
+    }
+    case ForumOwnTopicsNotifyType:
+    {
+      auto n = std::static_pointer_cast<ForumOwnTopicsNotify>(e);
+      auto state = std::make_pair(n->complete, std::set<std::string>(n->topicIds.begin(), n->topicIds.end()));
+      auto& known = m_OwnTopics[Key(p, n->chatId)];
+      if (known != state)
+      {
+        known = std::move(state);
+        if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
       break;
     }
     case UpdatePinNotifyType:
