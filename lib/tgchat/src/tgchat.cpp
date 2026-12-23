@@ -612,6 +612,29 @@ bool TgChat::Impl::Login()
 
     Init();
     m_ServiceThread = std::thread(&TgChat::Impl::ProcessService, this);
+#if HARBOR_OWN_TOPICS_PROOF
+    // PCL-2436 proof only: cut and restore this copy's own Telegram connection, and no other process's, by TDLib's network
+    // type. A line "none" or "other" written to the pipe own-topics-net in the profile folder sets it.
+    std::thread([this]()
+    {
+      const std::string path = m_ProfileDir + "/own-topics-net";
+      unlink(path.c_str());
+      if (mkfifo(path.c_str(), 0600) != 0) return;
+      for (;;)
+      {
+        std::ifstream pipe(path);
+        for (std::string line; std::getline(pipe, line);)
+        {
+          td::td_api::object_ptr<td::td_api::NetworkType> type;
+          if (line == "none") type = td::td_api::make_object<td::td_api::networkTypeNone>();
+          else if (line == "other") type = td::td_api::make_object<td::td_api::networkTypeOther>();
+          else continue;
+          OwnProof("network\t" + line);
+          SendQuery(td::td_api::make_object<td::td_api::setNetworkType>(std::move(type)), nullptr);
+        }
+      }
+    }).detach();
+#endif
   }
 
   return true;
@@ -2568,6 +2591,15 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   [this](td::td_api::updateConnectionState& connection_state)
   {
     if (!connection_state.state_) return;
+#if HARBOR_OWN_TOPICS_PROOF
+    {
+      const auto id = connection_state.state_->get_id();
+      OwnProof(std::string("connection\t") + (id == td::td_api::connectionStateReady::ID ? "ready" :
+               id == td::td_api::connectionStateUpdating::ID ? "updating" : id == td::td_api::connectionStateConnecting::ID ? "connecting" :
+               id == td::td_api::connectionStateConnectingToProxy::ID ? "connecting to proxy" :
+               id == td::td_api::connectionStateWaitingForNetwork::ID ? "waiting for network" : "other"));
+    }
+#endif
     // PCL-2436: the first ready connection lets the own-topics searches run. A later one checks every forum read this
     // run for messages that arrived meanwhile, but only when the connection was lost since (waiting for the network,
     // connecting, or connecting to a proxy): Telegram's own "updating" between two ready states is not a loss, and a
