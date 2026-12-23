@@ -74,7 +74,7 @@ static const int s_TdlibDate = 20261021;
 #define HARBOR_OWN_TOPICS_PROOF 1
 // PCL-2436 proof builds only: the own-topics search page, apart from the proof log. 3 for the run that cuts a search off
 // part-way, 100 (the released page) for the run of the released request.
-#define HARBOR_OWN_TOPICS_PAGE 3
+#define HARBOR_OWN_TOPICS_PAGE 100
 // PCL-2436 proof builds only: the pipe own-topics-net in the profile folder ("none", "other", "logout"), whose lines and
 // every searchChatMessages query this backend sends go to Harbor's log.txt. 1 in every proof build, with the switch above
 // on or off; never in a released build.
