@@ -899,7 +899,7 @@ public:
 // Which topics of one forum are the account's own (PCL-2436): it wrote there, or a message there tags it or replies to
 // it. `complete` says the backend's searches have reached the start of the forum's history, so a topic not in
 // `topicIds` is not the account's; until then a topic not in it is not known. The Telegram backend sends it when the
-// forum's record changes, and after each page of the forum's topics with that page's requestId. The forum is its chat
+// forum's record changes, and once per read of the forum's topics, with the first page's requestId. The forum is its chat
 // id; each topic is its conversation id.
 class ForumOwnTopicsNotify : public ServiceMessage
 {
