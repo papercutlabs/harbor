@@ -71,14 +71,17 @@ static const int s_TdlibDate = 20261021;
 
 // PCL-2436's proof switch: 1 only in the build of the proof's test copy. It writes the proof log, own-topics-proof.log in
 // the profile folder, and runs own topics on any account. Released builds carry neither.
-#define HARBOR_OWN_TOPICS_PROOF 0
+#define HARBOR_OWN_TOPICS_PROOF 1
+// PCL-2436 proof builds only: the own-topics search page, apart from the proof log. 3 for the run that cuts a search off
+// part-way, 100 (the released page) for the run of the released request.
+#define HARBOR_OWN_TOPICS_PAGE 3
 // PCL-2436 proof builds only: the pipe own-topics-net in the profile folder ("none", "other", "logout"), whose lines and
 // every searchChatMessages query this backend sends go to Harbor's log.txt. 1 in every proof build, with the switch above
 // on or off; never in a released build.
 #define HARBOR_OWN_TOPICS_PIPE 1
 // A proof log line, built only with the switch on: with it off the compiler drops the line and everything it builds.
 #define OWN_PROOF(line) do { if (HARBOR_OWN_TOPICS_PROOF) OwnProof(line); } while (0)
-static constexpr int32_t s_OwnPage = 100; // messages per own-topics search page
+static constexpr int32_t s_OwnPage = HARBOR_OWN_TOPICS_PAGE; // messages per own-topics search page
 // The one account own topics are on for (PCL-2436, plan choice 7, branch 2): Teren's Telegram account, the same id as the
 // phone's OWN_TOPICS_ON_BY_DEFAULT_FOR. Off on every other account, Amelia's included, until Amelia says yes. Amelia is
 // asked once, through Donna, Amelia's door, because what Amelia's own chat list shows is Amelia's own direction and only
@@ -4688,6 +4691,8 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     states->requestId = requestId;
     bool marked = false;
     const bool own = OwnOn();
+    OWN_PROOF("topics\t" + std::to_string(chat) + "\trequest=" + std::to_string(requestId) + "\tfirst=" + (first ? "1" : "0") +
+              "\tcount=" + std::to_string(result->topics_.size()));
     for (auto& topic : result->topics_) {
       if (!topic->info_) continue;
       if (topic->last_message_) m_ForumNewest[chat] = std::max(m_ForumNewest[chat], topic->last_message_->id_);
@@ -4834,6 +4839,8 @@ void TgChat::Impl::OwnNotify(int64_t chat, uint64_t requestId)
   const auto found = m_OwnForums.find(chat);
   if (found == m_OwnForums.end()) return;
   auto notify = std::make_shared<ForumOwnTopicsNotify>(m_ProfileId);
+  OWN_PROOF("notify\t" + std::to_string(chat) + "\trequest=" + std::to_string(requestId) + "\tcomplete=" +
+            (found->second.complete ? "1" : "0") + "\tmine=" + std::to_string(found->second.mine.size()));
   notify->requestId = requestId;
   notify->chatId = StrUtil::NumToHex(chat);
   notify->complete = found->second.complete;
@@ -4944,7 +4951,7 @@ void TgChat::Impl::OwnPage(int64_t chat)
   else request->filter_ = td::td_api::make_object<td::td_api::searchMessagesFilterMention>();
   const auto head = [chat, kind] { return std::to_string(chat) + "\t" + (kind ? "mentions" : "own"); };
   OWN_PROOF("search\t" + head() + "\tfrom=" + std::to_string(request->from_message_id_) + "\toffset=" +
-            std::to_string(request->offset_) + "\tfloor=" + std::to_string(forum.floor) + "\ttop=" + std::to_string(forum.top));
+            std::to_string(request->offset_) + "\tlimit=" + std::to_string(request->limit_) + "\tfloor=" + std::to_string(forum.floor) + "\ttop=" + std::to_string(forum.top));
   m_OwnInFlight = true;
   SendQuery(std::move(request), [this, chat, kind, window, head](Object object)
   {
