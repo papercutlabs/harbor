@@ -162,7 +162,7 @@ private:
   bool m_IncludeForumTopics = false;
   std::set<std::pair<int64_t, uint64_t>> m_TopicsFetching;
   std::map<std::pair<int64_t, uint64_t>, std::set<std::tuple<int32_t, int64_t, int32_t>>> m_TopicOffsets;
-  // p_Answered runs once, when the first page has been answered or has failed (PCL-2294).
+  // p_Answered runs once, when the forum's last page has been answered, or the read of its pages ends otherwise (PCL-2294).
   void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0,
                         uint64_t requestId = 0, std::function<void()> p_Answered = nullptr);
   // PCL-2436: which forum topics are the account's own, for Duet's ⌘K. A topic is when the account wrote there (a
@@ -877,7 +877,7 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
         const uint64_t requestId = deferGetChatDetailsRequest->requestId;
         const bool isGetTypeOnly = deferGetChatDetailsRequest->isGetTypeOnly;
         const std::vector<std::string>& chatIds = deferGetChatDetailsRequest->chatIds;
-        // A whole chat list is answered when each chat's details and each forum's first page of topics have been, or
+        // A whole chat list is answered when each chat's details and all of each forum's topic pages have been, or
         // have failed; then the window that asked is told, once, and writes Duet's picker file (PCL-2294). Answers come
         // on TDLib's thread, so the count is atomic, and the loop holds one share, so an empty list is answered too.
         std::function<void()> answered;
@@ -4768,13 +4768,14 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     if (!m_TopicsFetching.insert(key).second) { if (p_Answered) p_Answered(); return; }
     m_TopicOffsets[key].clear();
   }
-  if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); return; }
+  // A repeated offset ends the read, so the forum counts as answered.
+  if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); if (p_Answered) p_Answered(); return; }
   auto request = td::td_api::make_object<td::td_api::getForumTopics>(chat, "", date, message, topic, 100);
   SendQuery(std::move(request), [this, chat, title, key, requestId, first, p_Answered](Object object) {
     if (object->get_id() != td::td_api::forumTopics::ID) {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
-      // A failed first page, a flood wait included, counts as answered, so the window still writes its list. This read
-      // of the forum ends here: its topics then join as Telegram reports a change to them.
+      // A failed page, a flood wait included, counts as answered, so the window still writes its list. This read of the
+      // forum ends here: its other topics then join as Telegram reports a change to them.
       if (p_Answered) p_Answered();
       return;
     }
@@ -4824,12 +4825,12 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     // to the window that asked, beside the closed flags. Later changes reach every window when they happen (PCL-2436).
     if (marked) OwnSave();
     if (own && (first || marked)) OwnNotify(chat, marked ? 0 : requestId);
-    if (p_Answered) p_Answered();
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
-      FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
+      FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId, p_Answered);
     else {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
       if (OwnOn() && m_OwnStarted.insert(chat).second) OwnCheck(chat);
+      if (p_Answered) p_Answered(); // the forum's last page
     }
   });
 }

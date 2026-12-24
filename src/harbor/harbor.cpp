@@ -1916,7 +1916,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
     }
     case ChatListAnsweredNotifyType:
     {
-      // Every chat of this window's list, and each forum's first page of topics, has reached it (PCL-2294).
+      // Every chat of this window's list, and every page of each forum's topics, has reached it (PCL-2294).
       if (getenv("DUET_HARBOR_CATALOGUE"))
       {
         m_CatalogueReadyProfiles.insert(p);

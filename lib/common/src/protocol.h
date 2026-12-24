@@ -942,7 +942,7 @@ public:
 };
 
 // The Telegram backend sends it once to the window that asked for its whole chat list, when it has answered that
-// request: every chat's details and each forum's first page of topics, a page that failed included (PCL-2294).
+// request: every chat's details and every page of each forum's topics, a page that failed included (PCL-2294).
 class ChatListAnsweredNotify : public ServiceMessage
 {
 public:
