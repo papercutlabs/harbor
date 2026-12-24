@@ -611,6 +611,15 @@ AcquireSlot(const std::string& p_AppDir)
   return -1;
 }
 
+bool
+SendsChatNames(const std::string& p_Version)
+{
+  int major = 0, minor = 0, patch = 0;
+  char end = 0;
+  if (sscanf(p_Version.c_str(), "%d.%d.%d%c", &major, &minor, &patch, &end) != 3) return false;
+  return major > 0 || minor > 1 || (minor == 1 && patch >= 48);
+}
+
 namespace
 {
 // Mention suggestions need a backend that encodes GetGroupMembers: 0.1.41 or later.

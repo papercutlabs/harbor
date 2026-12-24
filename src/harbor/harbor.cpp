@@ -729,12 +729,13 @@ Harbor::SetInitialChat(const std::string& profile, const std::string& conversati
   m_InitialRouteStatus = "Opening requested conversation…";
 }
 void
-Harbor::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation)
+Harbor::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ChatNames)
 {
   m_Remote = true;
   m_Slot = p_Slot;
   m_OnAuthSuspended = p_OnAuthSuspended;
   m_BackendGeneration = p_Generation;
+  m_BackendChatNames = p_ChatNames;
 }
 std::string
 Harbor::StatePath() const
@@ -1546,7 +1547,9 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         const auto named = [&](const ChatInfo& info) {
           return !TelegramForum::TopicNumber(info.id) && Name(p, info.id) != info.id;
         };
-        if (p.rfind("Telegram_", 0) != 0 || std::any_of(n->chatInfos.begin(), n->chatInfos.end(), named))
+        // An older backend sends no names, so its window counts as loaded on its first chat list, as before 0.1.48.
+        if (p.rfind("Telegram_", 0) != 0 || !m_BackendChatNames ||
+            std::any_of(n->chatInfos.begin(), n->chatInfos.end(), named))
           m_CatalogueReadyProfiles.insert(p);
         m_ConversationCatalogueDirty = true;
       }
@@ -6910,9 +6913,9 @@ Ui::MessageHandler(std::shared_ptr<ServiceMessage> e)
   m_Harbor->Receive(e);
 }
 void
-Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation)
+Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ChatNames)
 {
-  m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation);
+  m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation, p_ChatNames);
 }
 void
 Ui::SetPicker(const HarborPickerOptions& picker) { m_Harbor->SetPicker(picker); }

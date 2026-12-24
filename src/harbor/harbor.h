@@ -39,7 +39,7 @@ public:
   static void KeyDump();
   // Shared-session window: per-view state slot (0 keeps the existing harbor-state file) and the
   // hook that hands the terminal to the session backend once an auth prompt has suspended ncurses.
-  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation);
+  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ChatNames);
   void SetPicker(const HarborPickerOptions&);
   std::string PickerResult() const;
   void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation, const std::string& p_Message = {});
@@ -194,6 +194,7 @@ private:
   std::string m_RestartRegistration, m_RestartStateId, m_RestartDeferred;
   std::string m_DuetStateKey;
   std::string m_BackendGeneration;
+  bool m_BackendChatNames = true; // the backend sends each chat's name with its details (0.1.48 or later)
   bool m_ManualRestart = false, m_RestoreBrowse = false;
   void RegisterRestart();
   void UnregisterRestart();
