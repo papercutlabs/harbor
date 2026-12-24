@@ -5127,7 +5127,7 @@ bool TgChat::Impl::CountMuted(int64_t chat, int32_t topic)
   const auto found = m_Counts.find({chat, topic});
   if (found != m_Counts.end() && !found->second.useDefaultMute) return found->second.muteFor > 0;
   if (topic) return CountMuted(chat, 0);
-  return found != m_Counts.end() && found->second.scope >= 0 && found->second.scope <= 2 && m_ScopeMuted[found->second.scope];
+  return found != m_Counts.end() && found->second.scope >= 0 && m_ScopeMuted[found->second.scope];
 }
 
 // A new mention count: the preview of the newest unread mention is forgotten, and searched again while the count is
@@ -5211,7 +5211,7 @@ void TgChat::Impl::CountMuteChanged(int64_t chat)
 
 void TgChat::Impl::CountScopeMuted(int32_t scope, bool muted)
 {
-  if (scope < 0 || scope > 2 || m_ScopeMuted[scope] == muted) return;
+  if (m_ScopeMuted[scope] == muted) return;
   m_ScopeMuted[scope] = muted;
   std::vector<int64_t> chats;
   for (const auto& entry : m_Counts)
