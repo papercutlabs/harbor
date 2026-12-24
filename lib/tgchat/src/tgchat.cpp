@@ -985,6 +985,21 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             std::vector<ChatInfo> chatInfos;
             chatInfos.push_back(chatInfo);
 
+            // The chat's name, first, to the window that asked: TDLib names a chat once, in updateNewChat, and a window
+            // that attached after that, such as a float, has no other way to learn it (PCL-2294). It is what every
+            // window attached then holds: the chat's title, or the user's details where updateUser changed them since.
+            {
+              const auto known = m_ContactInfos.find(tchat->id_);
+              ContactInfo contactInfo;
+              if (known != m_ContactInfos.end()) contactInfo = known->second;
+              contactInfo.id = chatInfo.id;
+              if (known == m_ContactInfos.end()) contactInfo.name = tchat->title_;
+              auto names = std::make_shared<NewContactsNotify>(m_ProfileId);
+              names->requestId = requestId;
+              names->contactInfos.push_back(contactInfo);
+              CallMessageHandler(names);
+            }
+
             std::shared_ptr<NewChatsNotify> newChatsNotify =
               std::make_shared<NewChatsNotify>(m_ProfileId);
             newChatsNotify->success = true;

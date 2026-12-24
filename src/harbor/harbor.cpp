@@ -1540,15 +1540,11 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       if (n->success) m_PickerLoaded = true;
       if (n->success && getenv("DUET_HARBOR_CATALOGUE"))
       {
-        // A Telegram window has its chat list's names only when it was attached as the backend first read its chats:
-        // TDLib names each chat once, in updateNewChat, before the chat's id reaches anyone, and a window attached
-        // later, such as a float, never gets those names. So its list counts as loaded only once a group or channel
-        // row arrives already named, never on a topic page or a private chat named from contacts (PCL-2294 Mac proof,
-        // check 11). Until then it writes neither file; the windows that have the names write them.
+        // A Telegram window's list counts as loaded once a chat's own row arrives, which the backend sends after the
+        // chat's name (PCL-2294 change round, C1). A topic page alone does not count: one can reach a window before any
+        // of its chats, and the window would write a list of topics only (PCL-2294 Mac proof, check 11).
         const auto named = [&](const ChatInfo& info) {
-          const auto chat = TelegramForum::ChatNumber(info.id);
-          return !TelegramForum::TopicNumber(info.id) && chat < 0 && chat >= -2000000000000LL + 2147483648LL &&
-                 Name(p, info.id) != info.id;
+          return !TelegramForum::TopicNumber(info.id) && Name(p, info.id) != info.id;
         };
         if (p.rfind("Telegram_", 0) != 0 || std::any_of(n->chatInfos.begin(), n->chatInfos.end(), named))
           m_CatalogueReadyProfiles.insert(p);
