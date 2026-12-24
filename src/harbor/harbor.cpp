@@ -1344,8 +1344,7 @@ Harbor::PublishConversationCatalogue()
       const auto folders = chatFolders.find(Key(c.profile, base));
       const auto own = topic ? m_OwnTopics.find(Key(c.profile, base)) : m_OwnTopics.end();
       const char* mine = own == m_OwnTopics.end() ? "" : own->second.second.count(c.id) ? "1" : own->second.first ? "0" : "";
-      const bool unread = c.counted ? c.unreadCount > 0 : c.unread;
-      snapshot += row + '\t' + (unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
+      snapshot += row + '\t' + (c.unread ? "1" : "0") + '\t' + StrUtil::StrToHex(DuetPickerPreview(c.preview, c.previewNative)) + '\t' +
         (c.person ? "1" : "0") + '\t' + (c.pinned ? "1" : "0") + '\t' + (folders == chatFolders.end() ? "" : folders->second) + '\t' +
         mine + '\t' + (c.counted ? std::to_string(c.unreadCount) : std::string()) + '\t' +
         (c.counted ? std::to_string(c.mentionCount) : std::string()) + '\t' + (c.counted ? (c.muted ? "1" : "0") : "") + '\t' +
@@ -1911,6 +1910,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
             c.mentionPreview == counts.reply && c.mentionPreviewNative == counts.replyNative)
           continue;
         c.counted = true;
+        c.unread = counts.unread > 0; // one unread value for the picker file and Harbor's own chat list
         c.unreadCount = counts.unread;
         c.mentionCount = counts.mentions;
         c.muted = counts.muted;

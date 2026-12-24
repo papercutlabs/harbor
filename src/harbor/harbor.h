@@ -102,7 +102,7 @@ private:
     // a forum topic Telegram reports closed: left out of the two files Duet reads for ⌘K, still listed in Harbor's own list
     bool closed = false;
     // What Telegram counts for it, as the backend last sent it (PCL-2294); `counted` is false until a backend that sends
-    // the counts has sent them, and then the picker file's unread field comes from unreadCount, not from `unread`
+    // the counts has sent them, and from then on `unread` is set from unreadCount
     bool counted = false, muted = false, mentionPreviewNative = false;
     int unreadCount = 0, mentionCount = 0;
     std::string mentionPreview; // preview of the newest unread mention or reply; empty while not known
