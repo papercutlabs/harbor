@@ -26,7 +26,7 @@ The separators shown as `\t` are literal tab characters. `ready\t0` disables ass
 
 ## The picker file
 
-Under the Duet catalogue environment, Harbor also writes `pcl.harbor.picker.v3` to the path in `DUET_HARBOR_PICKER_SNAPSHOT`, which Duet reads for ⌘K. After the header come one `folder` line per Telegram folder (hex profile, the folder's number and hex name, in Telegram's order), then one row per chat: hex profile, chat id, topic id (0 for none), last activity in ms, hex name, hex room, unread, hex preview, person, pinned, and the chat's folder numbers, comma-separated (PCL-2239).
+Under the Duet catalogue environment, Harbor also writes `pcl.harbor.picker.v3` to the path in `DUET_HARBOR_PICKER_SNAPSHOT`, which Duet reads for ⌘K. After the header come one `folder` line per Telegram folder (hex profile, the folder's number and hex name, in Telegram's order), then one row per chat: hex profile, chat id, topic id (0 for none), last activity in ms (a whole second since 0.1.48, from every window), hex name, hex room, unread, hex preview, person, pinned, and the chat's folder numbers, comma-separated (PCL-2239).
 
 Since 0.1.47 each row ends with one more field, for a forum topic: 1 when it is the account's own (it wrote there, or a message there tags it or replies to it), 0 when Harbor's searches of the whole forum found it is not, and empty when that is not known yet; other rows leave it empty (PCL-2436, Teren's messages 14465 and 14466 in the Duet lead's thread 2822). A reader takes a row without it as not known, because an older Harbor backend can outlive a Duet update and keep writing rows without it.
 

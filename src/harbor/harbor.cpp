@@ -1415,16 +1415,20 @@ Harbor::Merge(Conversation& c, const std::vector<ChatMessage>& messages, bool ou
       }
     }
     c.last = std::max(c.last, m.timeSent);
-    if (!m.isDeleted && m.timeSent >= c.actualLast)
+    // The row's time is the message's whole second, in ms, as each chat's details and topic pages give it. timeSent
+    // adds the backend's tie-breaker of up to 255 ms, so a window that had loaded the message wrote a different time from
+    // one that had not, and the picker file's time and order changed with whichever window wrote last (PCL-2294).
+    const int64_t shown = m.timeSent / 1000 * 1000;
+    if (!m.isDeleted && shown >= c.actualLast)
     {
       const bool attachment = m.text.empty() && !m.fileInfo.empty();
       RichText::Message decoded;
       const bool native = !attachment && RichText::Decode(m.richText, decoded);
       auto preview = (m.isOutgoing ? "You: " : "") + (attachment ? "Attachment" : RichText::Preview(m.richText, m.text));
       if (getenv("DUET_HARBOR_CATALOGUE") &&
-          (m.timeSent != c.actualLast || (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (preview != c.preview || native != c.previewNative))))
+          (shown != c.actualLast || (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (preview != c.preview || native != c.previewNative))))
         m_ConversationCatalogueDirty = true;
-      c.actualLast = m.timeSent;
+      c.actualLast = shown;
       c.previewNative = native;
       c.preview = std::move(preview);
     }
@@ -1521,6 +1525,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
           info.actualLastMessageTime >= 0
             ? info.actualLastMessageTime
             : (info.lastMessageTime < TimeUtil::GetCurrentTimeMSec() + 86400000 ? info.lastMessageTime : 0);
+        actual = actual / 1000 * 1000; // whole seconds, as Merge writes them
         if (actual >= c.actualLast)
         {
           c.actualLast = actual;
@@ -1696,7 +1701,7 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         auto& deleted = c.messages[n->msgId];
         deleted.id = n->msgId;
         deleted.isDeleted = true;
-        if (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (!deleted.timeSent || deleted.timeSent == c.actualLast))
+        if (getenv("DUET_HARBOR_PICKER_SNAPSHOT") && (!deleted.timeSent || deleted.timeSent / 1000 * 1000 == c.actualLast))
         {
           // A summary without a loaded message has no ID. Drop the preview on a possible
           // match until the provider supplies a fresh last-message summary.
