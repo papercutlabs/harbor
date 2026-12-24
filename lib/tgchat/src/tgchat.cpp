@@ -162,7 +162,9 @@ private:
   bool m_IncludeForumTopics = false;
   std::set<std::pair<int64_t, uint64_t>> m_TopicsFetching;
   std::map<std::pair<int64_t, uint64_t>, std::set<std::tuple<int32_t, int64_t, int32_t>>> m_TopicOffsets;
-  void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0, uint64_t requestId = 0);
+  // p_Answered runs once, when the forum's last page has been answered, or the read of its pages ends otherwise (PCL-2294).
+  void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0,
+                        uint64_t requestId = 0, std::function<void()> p_Answered = nullptr);
   // PCL-2436: which forum topics are the account's own, for Duet's ⌘K. A topic is when the account wrote there (a
   // message that is not a service message) or a message there tags it or replies to it. Two Telegram searches per forum
   // find them, the account's own messages and the messages that mention it, paged from the newest message to the start
@@ -202,8 +204,12 @@ private:
   std::map<int64_t, OwnForum> m_OwnForums;
   std::map<int64_t, int64_t> m_ForumNewest; // forum -> its newest message id this backend has seen
   std::set<int64_t> m_OwnStarted; // forums checked at this run's start, after their topics were first read
-  std::deque<int64_t> m_OwnQueue;
-  std::set<int64_t> m_OwnQueued;
+  // The account's one queue of these searches, one in flight at a time: by (forum, OwnPassJob)
+  // a forum's own-topics pass, and by (chat, topic) the search for a conversation's newest unread mention (PCL-2294;
+  // topic 0 for a chat that is not a forum topic).
+  static constexpr int32_t OwnPassJob = -1;
+  std::deque<std::pair<int64_t, int32_t>> m_OwnQueue;
+  std::set<std::pair<int64_t, int32_t>> m_OwnQueued;
   bool m_OwnInFlight = false;
   bool m_OwnReady = false; // Telegram's connection is ready
   bool m_OwnWasReady = false;
@@ -223,6 +229,39 @@ private:
   void OwnProof(const std::string& line);
   // Whether own topics run for the signed-in account; until getMe answers it is not known, and they do not run.
   bool OwnOn() const { return HARBOR_OWN_TOPICS_PROOF || m_SelfUserId == s_OwnTopicsAccount; }
+  // PCL-2294: what Telegram counts for each conversation, for Duet's Waiting on you, by (chat, topic), topic 0 for a
+  // chat. A conversation is `known` once its chat's details or a page of its forum's topics gave its counts, and only
+  // then is it sent. Kept current from Telegram's updates; a topic's unread count, which its update lacks, is asked with
+  // getForumTopic when its read mark moves. The newest unread mention's preview is searched once each time the mention
+  // count changes, through the own-topics queue; a failed search leaves it empty, with no retry. Response thread only.
+  struct Counts
+  {
+    bool known = false;
+    int32_t unread = 0, mentions = 0;
+    bool useDefaultMute = false;
+    int32_t muteFor = 0;
+    int32_t scope = -1; // a chat's Telegram notification scope: 0 private and secret, 1 groups, 2 channels; -1 not known
+    int64_t readInbox = 0; // a topic's last read incoming message, to tell a read from its other updates
+    std::string reply; // preview of the newest unread mention or reply; empty while not known
+    bool replyNative = false;
+    bool replyWanted = false; // its search is queued and has not answered
+    uint32_t replySeq = 0; // moved at each change of the mention count, so an older search's answer is dropped
+    bool sentMuted = false; // the mute last sent, to tell whether a forum's or a scope's change moved it
+    bool forum = false; // a forum, whose own row Duet leaves out beside its topics, so its own newest mention is not searched
+  };
+  std::map<std::pair<int64_t, int32_t>, Counts> m_Counts;
+  bool m_ScopeMuted[3] = {false, false, false}; // Telegram's default mute per scope, read at start and kept from updates
+  void CountSettings(Counts& counts, const td::td_api::chatNotificationSettings* settings);
+  bool CountRead(int64_t chat, int32_t topic, int32_t unread, int32_t mentions, const td::td_api::chatNotificationSettings* settings);
+  bool CountMentions(int64_t chat, int32_t topic, int32_t mentions, bool first = false);
+  bool CountMuted(int64_t chat, int32_t topic);
+  ConversationCounts CountEntry(int64_t chat, int32_t topic);
+  void CountSend(int64_t chat, int32_t topic, uint64_t requestId);
+  void CountMuteChanged(int64_t chat);
+  void CountScopeMuted(int32_t scope, bool muted);
+  bool CountReplyPage(int64_t chat, int32_t topic);
+  void CountChatMentions(int64_t chat, int32_t mentions);
+  void CountTopicRead(int64_t chat, int32_t topic);
   std::string MessageChatId(const td::td_api::message& message);
   std::map<std::pair<std::string, std::string>, std::string> m_MessageTopics;
   template<class T> void TopicUpdate(std::shared_ptr<ServiceMessage> event)
@@ -773,9 +812,9 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           CallMessageHandler(ChatFoldersState(getChatsRequest->requestId));
 
           auto chats = td::move_tl_object_as<td::td_api::chats>(object);
-          if (chats->chat_ids_.size() == 0) return;
-
           const bool noFilter = getChatsRequest->chatIds.empty();
+          if (chats->chat_ids_.size() == 0 && !noFilter) return;
+
           std::vector<std::string> chatIds;
           std::vector<ChatInfo> chatInfos;
           for (auto chatId : chats->chat_ids_)
@@ -791,6 +830,7 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             std::make_shared<DeferGetChatDetailsRequest>();
           deferGetChatDetailsRequest->chatIds = chatIds;
           deferGetChatDetailsRequest->requestId = getChatsRequest->requestId;
+          deferGetChatDetailsRequest->wholeList = noFilter;
           SendRequest(deferGetChatDetailsRequest);
         });
       }
@@ -837,6 +877,21 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
         const uint64_t requestId = deferGetChatDetailsRequest->requestId;
         const bool isGetTypeOnly = deferGetChatDetailsRequest->isGetTypeOnly;
         const std::vector<std::string>& chatIds = deferGetChatDetailsRequest->chatIds;
+        // A whole chat list is answered when each chat's details and all of each forum's topic pages have been, or
+        // have failed; then the window that asked is told, once, and writes Duet's picker file (PCL-2294). Answers come
+        // on TDLib's thread, so the count is atomic, and the loop holds one share, so an empty list is answered too.
+        std::function<void()> answered;
+        if (deferGetChatDetailsRequest->wholeList)
+        {
+          auto remaining = std::make_shared<std::atomic<size_t>>(chatIds.size() + 1);
+          answered = [this, remaining, requestId]()
+          {
+            if (--*remaining) return;
+            auto done = std::make_shared<ChatListAnsweredNotify>(m_ProfileId);
+            done->requestId = requestId;
+            CallMessageHandler(done);
+          };
+        }
         for (auto& chatId : chatIds)
         {
           Status::Set(m_ProfileId, Status::FlagFetching);
@@ -845,19 +900,24 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           auto get_chat = td::td_api::make_object<td::td_api::getChat>();
           get_chat->chat_id_ = chatIdNum;
           SendQuery(std::move(get_chat),
-                    [this, chatId, isGetTypeOnly, requestId](Object object)
+                    [this, chatId, isGetTypeOnly, requestId, answered](Object object)
           {
             Status::Clear(m_ProfileId, Status::FlagFetching);
 
             if (object->get_id() == td::td_api::error::ID)
             {
               LOG_WARNING("get chat details failed %s", chatId.c_str());
+              if (answered) answered();
               return;
             }
 
             auto tchat = td::move_tl_object_as<td::td_api::chat>(object);
 
-            if (!tchat) return;
+            if (!tchat)
+            {
+              if (answered) answered();
+              return;
+            }
 
             bool isPerson = false;
             if (tchat->type_->get_id() == td::td_api::chatTypePrivate::ID)
@@ -897,11 +957,21 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
 
             if (isGetTypeOnly) return;
 
+            bool forum = tchat->view_as_topics_;
+            for (const auto& group : m_SupergroupChats)
+              if (group.second == tchat->id_ && m_ForumSupergroups.count(group.first)) forum = true;
+
+            // PCL-2294: Telegram's counts for the chat, and its mute computed once, from its own setting or, when it uses
+            // the default, its kind's, which updateNewChat recorded before any answer names the chat.
+            m_Counts[{tchat->id_, 0}].forum = forum;
+            const bool counted = CountRead(tchat->id_, 0, tchat->unread_count_, tchat->unread_mention_count_,
+                                           tchat->notification_settings_.get());
+
             ChatInfo chatInfo;
             chatInfo.id = StrUtil::NumToHex(tchat->id_);
             chatInfo.isUnread = (tchat->unread_count_ > 0);
             chatInfo.isUnreadMention = (tchat->unread_mention_count_ > 0);
-            chatInfo.isMuted = (tchat->notification_settings_->mute_for_ > 0);
+            chatInfo.isMuted = CountMuted(tchat->id_, 0);
             int64_t lastMessageTimeSec =
               (tchat->last_message_ != nullptr) ? tchat->last_message_->date_ : 0;
             int64_t lastMessageHash =
@@ -938,12 +1008,29 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             std::vector<ChatInfo> chatInfos;
             chatInfos.push_back(chatInfo);
 
+            // The chat's name, first, to the window that asked: TDLib names a chat once, in updateNewChat, and a window
+            // that attached after that, such as a float, has no other way to learn it (PCL-2294). It is what every
+            // window attached then holds: the chat's title, or the user's details where updateUser changed them since.
+            {
+              const auto known = m_ContactInfos.find(tchat->id_);
+              ContactInfo contactInfo;
+              if (known != m_ContactInfos.end()) contactInfo = known->second;
+              contactInfo.id = chatInfo.id;
+              if (known == m_ContactInfos.end()) contactInfo.name = tchat->title_;
+              auto names = std::make_shared<NewContactsNotify>(m_ProfileId);
+              names->requestId = requestId;
+              names->contactInfos.push_back(contactInfo);
+              CallMessageHandler(names);
+            }
+
             std::shared_ptr<NewChatsNotify> newChatsNotify =
               std::make_shared<NewChatsNotify>(m_ProfileId);
             newChatsNotify->success = true;
             newChatsNotify->requestId = requestId;
             newChatsNotify->chatInfos = chatInfos;
             CallMessageHandler(newChatsNotify);
+            // To every window when a count or the mute changed, otherwise to the window that asked.
+            CountSend(tchat->id_, 0, counted ? 0 : requestId);
             if (isPerson)
             {
               auto personChatNotify = std::make_shared<PersonChatNotify>(m_ProfileId);
@@ -951,14 +1038,14 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
               CallMessageHandler(personChatNotify);
             }
 
-            bool forum = tchat->view_as_topics_;
-            for (const auto& group : m_SupergroupChats)
-              if (group.second == tchat->id_ && m_ForumSupergroups.count(group.first)) forum = true;
-            if (m_IncludeForumTopics && forum) FetchForumTopics(tchat->id_, tchat->title_, 0, 0, 0, requestId);
+            const bool topics = m_IncludeForumTopics && forum;
+            if (topics) FetchForumTopics(tchat->id_, tchat->title_, 0, 0, 0, requestId, answered);
             UpdateLastReadOutboxMessage(tchat->id_, tchat->last_read_outbox_message_id_);
             UpdateLastReadInboxMessage(tchat->id_, tchat->last_read_inbox_message_id_);
+            if (!topics && answered) answered();
           });
         }
+        if (answered) answered();
       }
       break;
 
@@ -2313,6 +2400,16 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
         SetMainListMember(update_new_chat.chat_->id_, position->order_ != 0);
 
     const int64_t contactId = update_new_chat.chat_->id_;
+    // PCL-2294: the chat's kind and own mute setting, so its effective mute is right before its details are read.
+    if (const auto* type = update_new_chat.chat_->type_.get())
+    {
+      auto& counts = m_Counts[{contactId, 0}];
+      const auto id = type->get_id();
+      counts.scope = (id == td::td_api::chatTypePrivate::ID || id == td::td_api::chatTypeSecret::ID) ? 0 :
+        id == td::td_api::chatTypeBasicGroup::ID ? 1 :
+        id == td::td_api::chatTypeSupergroup::ID ? (static_cast<const td::td_api::chatTypeSupergroup&>(*type).is_channel_ ? 2 : 1) : -1;
+      CountSettings(counts, update_new_chat.chat_->notification_settings_.get());
+    }
     ContactInfo contactInfo;
     contactInfo.id = StrUtil::NumToHex(contactId);
     contactInfo.name = update_new_chat.chat_->title_;
@@ -2501,6 +2598,23 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
     LOG_TRACE("chat read inbox update");
 
     UpdateLastReadInboxMessage(chat_read_inbox.chat_id_, chat_read_inbox.last_read_inbox_message_id_);
+    // PCL-2294: the chat's unread count.
+    const auto counts = m_Counts.find({chat_read_inbox.chat_id_, 0});
+    if (counts != m_Counts.end() && counts->second.known && counts->second.unread != chat_read_inbox.unread_count_)
+    {
+      counts->second.unread = chat_read_inbox.unread_count_;
+      CountSend(chat_read_inbox.chat_id_, 0, 0);
+    }
+  },
+  [this](td::td_api::updateChatUnreadMentionCount& update)
+  {
+    // PCL-2294: the chat's unread mention count, which moves when a mention arrives or is read.
+    CountChatMentions(update.chat_id_, update.unread_mention_count_);
+  },
+  [this](td::td_api::updateMessageMentionRead& update)
+  {
+    // PCL-2294: a mention was read; the update carries the chat's new count.
+    CountChatMentions(update.chat_id_, update.unread_mention_count_);
   },
   [this](td::td_api::updateDeleteMessages& delete_messages)
   {
@@ -2782,17 +2896,11 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
       td::move_tl_object_as<td::td_api::chatNotificationSettings>(update_chat_notification_settings.notification_settings_);
     if (notification_settings_)
     {
-      std::string chatId = StrUtil::NumToHex(update_chat_notification_settings.chat_id_);
-      bool isMuted = (notification_settings_->mute_for_ > 0);
-
-      LOG_TRACE("update mute notify %s %d", chatId.c_str(), isMuted);
-
-      std::shared_ptr<UpdateMuteNotify> updateMuteNotify =
-        std::make_shared<UpdateMuteNotify>(m_ProfileId);
-      updateMuteNotify->success = true;
-      updateMuteNotify->chatId = chatId;
-      updateMuteNotify->isMuted = isMuted;
-      CallMessageHandler(updateMuteNotify);
+      // PCL-2294: the chat's own setting is kept, and its effective mute, computed once with Telegram's default for its
+      // kind when it uses the default, goes to the message cache here and to the windows in the counts.
+      const int64_t chat = update_chat_notification_settings.chat_id_;
+      CountSettings(m_Counts[{chat, 0}], notification_settings_.get());
+      CountMuteChanged(chat);
     }
   },
   [this](td::td_api::updateMessageInteractionInfo& update_message_interaction_info)
@@ -2864,9 +2972,16 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     LOG_TRACE("update option");
   },
-  [](td::td_api::updateScopeNotificationSettings&)
+  [this](td::td_api::updateScopeNotificationSettings& update)
   {
     LOG_TRACE("update scope notification settings");
+    // PCL-2294: Telegram's default mute for one kind of chat.
+    if (!update.scope_ || !update.notification_settings_) return;
+    const auto id = update.scope_->get_id();
+    const int32_t scope = id == td::td_api::notificationSettingsScopePrivateChats::ID ? 0 :
+      id == td::td_api::notificationSettingsScopeGroupChats::ID ? 1 :
+      id == td::td_api::notificationSettingsScopeChannelChats::ID ? 2 : -1;
+    if (scope >= 0) CountScopeMuted(scope, update.notification_settings_->mute_for_ > 0);
   },
   [](td::td_api::updateUnreadChatCount&)
   {
@@ -2904,6 +3019,22 @@ void TgChat::Impl::ProcessUpdate(td::td_api::object_ptr<td::td_api::Object> upda
   {
     // PCL-2436: a topic with an unread mention or reply of the account is its own.
     if (m_IncludeForumTopics && OwnOn() && update.unread_mention_count_ > 0) OwnMark(update.chat_id_, update.forum_topic_id_, "unread mention count");
+    // PCL-2294: the topic's mention count and mute. The update has no unread count, so when the topic's read mark moved
+    // its unread count is asked once; a new message's count comes with the forum's topics, read again on each message.
+    const int64_t chat = update.chat_id_;
+    const int32_t topic = update.forum_topic_id_;
+    const auto found = m_Counts.find({chat, topic});
+    if (found == m_Counts.end() || !found->second.known) return;
+    auto& counts = found->second;
+    CountSettings(counts, update.notification_settings_.get());
+    const bool moved = CountMentions(chat, topic, update.unread_mention_count_) || CountMuted(chat, topic) != counts.sentMuted;
+    if (counts.readInbox == update.last_read_inbox_message_id_)
+    {
+      if (moved) CountSend(chat, topic, 0);
+      return;
+    }
+    counts.readInbox = update.last_read_inbox_message_id_;
+    CountTopicRead(chat, topic);
   },
   [this](td::td_api::updateForumTopicInfo& update)
   {
@@ -3053,6 +3184,22 @@ void TgChat::Impl::OnAuthStateUpdate()
           CallMessageHandler(newContactsNotify);
         }
       });
+
+      // PCL-2294: Telegram's default mute for each kind of chat, for a chat that uses the default; kept current from
+      // updateScopeNotificationSettings.
+      for (int32_t scope = 0; scope < 3; ++scope)
+      {
+        td::td_api::object_ptr<td::td_api::NotificationSettingsScope> which;
+        if (scope == 0) which = td::td_api::make_object<td::td_api::notificationSettingsScopePrivateChats>();
+        else if (scope == 1) which = td::td_api::make_object<td::td_api::notificationSettingsScopeGroupChats>();
+        else which = td::td_api::make_object<td::td_api::notificationSettingsScopeChannelChats>();
+        SendQuery(td::td_api::make_object<td::td_api::getScopeNotificationSettings>(std::move(which)), [this, scope](Object object)
+        {
+          if (object->get_id() != td::td_api::scopeNotificationSettings::ID) return;
+          const auto settings = td::move_tl_object_as<td::td_api::scopeNotificationSettings>(object);
+          CountScopeMuted(scope, settings->mute_for_ > 0);
+        });
+      }
 
       std::shared_ptr<ConnectNotify> connectNotify = std::make_shared<ConnectNotify>(m_ProfileId);
       connectNotify->success = true;
@@ -4611,19 +4758,25 @@ std::string TgChat::Impl::MessageChatId(const td::td_api::message& message)
   return parent;
 }
 
-void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t date, int64_t message, int32_t topic, uint64_t requestId)
+void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t date, int64_t message, int32_t topic,
+                                    uint64_t requestId, std::function<void()> p_Answered)
 {
   const auto key = std::make_pair(chat, requestId);
   const bool first = !date && !message && !topic;
   if (first) {
-    if (!m_TopicsFetching.insert(key).second) return;
+    // The same pages are already on their way to this window.
+    if (!m_TopicsFetching.insert(key).second) { if (p_Answered) p_Answered(); return; }
     m_TopicOffsets[key].clear();
   }
-  if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); return; }
+  // A repeated offset ends the read, so the forum counts as answered.
+  if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); if (p_Answered) p_Answered(); return; }
   auto request = td::td_api::make_object<td::td_api::getForumTopics>(chat, "", date, message, topic, 100);
-  SendQuery(std::move(request), [this, chat, title, key, requestId, first](Object object) {
+  SendQuery(std::move(request), [this, chat, title, key, requestId, first, p_Answered](Object object) {
     if (object->get_id() != td::td_api::forumTopics::ID) {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
+      // A failed page, a flood wait included, counts as answered, so the window still writes its list. This read of the
+      // forum ends here: its other topics then join as Telegram reports a change to them.
+      if (p_Answered) p_Answered();
       return;
     }
     auto result = td::move_tl_object_as<td::td_api::forumTopics>(object);
@@ -4636,8 +4789,12 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     states->requestId = requestId;
     bool marked = false;
     const bool own = OwnOn();
+    bool counted = false; // PCL-2294: a topic's counts or mute moved
     for (auto& topic : result->topics_) {
       if (!topic->info_) continue;
+      const int32_t topicId = topic->info_->forum_topic_id_;
+      counted = CountRead(chat, topicId, topic->unread_count_, topic->unread_mention_count_, topic->notification_settings_.get()) || counted;
+      m_Counts[{chat, topicId}].readInbox = topic->last_read_inbox_message_id_;
       if (topic->last_message_) m_ForumNewest[chat] = std::max(m_ForumNewest[chat], topic->last_message_->id_);
       if (own && topic->unread_mention_count_ > 0) marked = OwnAdd(chat, topic->info_->forum_topic_id_, "unread mention count") || marked;
       ContactInfo contact;
@@ -4647,6 +4804,7 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
       ChatInfo info;
       info.id = contact.id;
       info.isUnread = topic->unread_count_ > 0;
+      info.isMuted = CountMuted(chat, topicId);
       info.isPinned = topic->is_pinned_;
       info.actualLastMessageTime = topic->last_message_ ? int64_t(topic->last_message_->date_) * 1000 : int64_t(topic->info_->creation_date_) * 1000;
       info.lastMessageTime = info.isPinned ? topic->order_ : info.actualLastMessageTime;
@@ -4657,15 +4815,22 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     CallMessageHandler(names);
     CallMessageHandler(chats);
     if (!states->closed.empty()) CallMessageHandler(states);
+    // The page's counts, to every window when one moved, otherwise to the window that asked (PCL-2294).
+    auto counts = std::make_shared<ConversationCountsNotify>(m_ProfileId);
+    counts->requestId = counted ? 0 : requestId;
+    for (const auto& topic : result->topics_)
+      if (topic->info_) counts->counts.push_back(CountEntry(chat, topic->info_->forum_topic_id_));
+    if (!counts->counts.empty()) CallMessageHandler(counts);
     // A topic marked here is told to every window; otherwise the forum's record goes once per read, with its first page,
     // to the window that asked, beside the closed flags. Later changes reach every window when they happen (PCL-2436).
     if (marked) OwnSave();
     if (own && (first || marked)) OwnNotify(chat, marked ? 0 : requestId);
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
-      FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
+      FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId, p_Answered);
     else {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
       if (OwnOn() && m_OwnStarted.insert(chat).second) OwnCheck(chat);
+      if (p_Answered) p_Answered(); // the forum's last page
     }
   });
 }
@@ -4859,7 +5024,7 @@ void TgChat::Impl::OwnCheck(int64_t chat)
            std::to_string(forum.covered[0]) + "\tcovered_mentions=" + std::to_string(forum.covered[1]) + "\tseen_own=" +
            std::to_string(forum.seen[0]) + "\tseen_mentions=" + std::to_string(forum.seen[1]) + "\tcomplete=" +
            (forum.complete ? "1" : "0") + "\t" + what);
-  if (forum.passing && m_OwnQueued.insert(chat).second) m_OwnQueue.push_back(chat);
+  if (forum.passing && m_OwnQueued.insert({chat, OwnPassJob}).second) m_OwnQueue.push_back({chat, OwnPassJob});
   OwnPump();
 }
 
@@ -4868,10 +5033,11 @@ void TgChat::Impl::OwnPump()
   if (m_OwnInFlight || !m_OwnReady || !m_SelfUserId) return;
   while (!m_OwnQueue.empty())
   {
-    const int64_t chat = m_OwnQueue.front();
+    const auto job = m_OwnQueue.front();
     m_OwnQueue.pop_front();
-    m_OwnQueued.erase(chat);
-    if (m_OwnForums[chat].passing) { OwnPage(chat); return; }
+    m_OwnQueued.erase(job);
+    if (job.second != OwnPassJob) { if (CountReplyPage(job.first, job.second)) return; }
+    else if (m_OwnForums[job.first].passing) { OwnPage(job.first); return; }
   }
 }
 
@@ -4973,9 +5139,196 @@ void TgChat::Impl::OwnPage(int64_t chat)
     if (changed || stop) OwnSave();
     if (changed) OwnNotify(chat, 0);
     // The next page goes first, through the pump, which holds it while the connection is down.
-    if (forum.passing && m_OwnQueued.insert(chat).second) m_OwnQueue.push_front(chat);
+    if (forum.passing && m_OwnQueued.insert({chat, OwnPassJob}).second) m_OwnQueue.push_front({chat, OwnPassJob});
     OwnPump();
   });
+}
+
+// PCL-2294 -----------------------------------------------------------------------------------------------------------
+
+void TgChat::Impl::CountSettings(Counts& counts, const td::td_api::chatNotificationSettings* settings)
+{
+  if (!settings) return;
+  counts.useDefaultMute = settings->use_default_mute_for_;
+  counts.muteFor = settings->mute_for_;
+}
+
+// Whether the conversation is muted: by its own setting, or when it uses the default, for a topic by its forum's
+// effective mute and for a chat by Telegram's default for its kind (TDLib's chatNotificationSettings).
+bool TgChat::Impl::CountMuted(int64_t chat, int32_t topic)
+{
+  const auto found = m_Counts.find({chat, topic});
+  if (found != m_Counts.end() && !found->second.useDefaultMute) return found->second.muteFor > 0;
+  if (topic) return CountMuted(chat, 0);
+  return found != m_Counts.end() && found->second.scope >= 0 && m_ScopeMuted[found->second.scope];
+}
+
+// A new mention count: the preview of the newest unread mention is forgotten, and searched again while the count is
+// above 0. `first` treats the count as new. Returns whether the count moved.
+bool TgChat::Impl::CountMentions(int64_t chat, int32_t topic, int32_t mentions, bool first)
+{
+  auto& counts = m_Counts[{chat, topic}];
+  if (!first && counts.mentions == mentions) return false;
+  counts.mentions = mentions;
+  counts.reply.clear();
+  counts.replyNative = false;
+  ++counts.replySeq;
+  counts.replyWanted = mentions > 0 && m_IncludeForumTopics && !(topic == 0 && counts.forum);
+  if (counts.replyWanted)
+  {
+    const auto job = std::make_pair(chat, topic);
+    if (m_OwnQueued.insert(job).second) m_OwnQueue.push_back(job);
+    OwnPump();
+  }
+  return true;
+}
+
+// Records what a chat's details or a forum topic say. Returns whether what the windows are sent moved, or the
+// conversation is new.
+bool TgChat::Impl::CountRead(int64_t chat, int32_t topic, int32_t unread, int32_t mentions,
+                             const td::td_api::chatNotificationSettings* settings)
+{
+  auto& counts = m_Counts[{chat, topic}];
+  const bool first = !counts.known;
+  const bool unreadMoved = counts.unread != unread;
+  counts.known = true;
+  counts.unread = unread;
+  CountSettings(counts, settings);
+  const bool mentionsMoved = CountMentions(chat, topic, mentions, first);
+  return first || unreadMoved || mentionsMoved || CountMuted(chat, topic) != counts.sentMuted;
+}
+
+ConversationCounts TgChat::Impl::CountEntry(int64_t chat, int32_t topic)
+{
+  auto& counts = m_Counts[{chat, topic}];
+  counts.sentMuted = CountMuted(chat, topic);
+  ConversationCounts entry;
+  entry.id = topic ? ConversationId(chat, topic) : StrUtil::NumToHex(chat);
+  entry.unread = counts.unread;
+  entry.mentions = counts.mentions;
+  entry.muted = counts.sentMuted;
+  entry.reply = counts.reply;
+  entry.replyNative = counts.replyNative;
+  return entry;
+}
+
+void TgChat::Impl::CountSend(int64_t chat, int32_t topic, uint64_t requestId)
+{
+  const auto found = m_Counts.find({chat, topic});
+  if (found == m_Counts.end() || !found->second.known) return;
+  auto notify = std::make_shared<ConversationCountsNotify>(m_ProfileId);
+  notify->requestId = requestId;
+  notify->counts.push_back(CountEntry(chat, topic));
+  CallMessageHandler(notify);
+}
+
+// The chat's own mute setting, or its kind's default, changed. Its effective mute goes to the message cache, as the
+// chat's setting always has, and to the windows with the chat's counts and those of each topic whose mute it moved.
+void TgChat::Impl::CountMuteChanged(int64_t chat)
+{
+  const bool muted = CountMuted(chat, 0);
+  LOG_TRACE("update mute notify %s %d", StrUtil::NumToHex(chat).c_str(), muted);
+  std::shared_ptr<UpdateMuteNotify> updateMuteNotify = std::make_shared<UpdateMuteNotify>(m_ProfileId);
+  updateMuteNotify->success = true;
+  updateMuteNotify->chatId = StrUtil::NumToHex(chat);
+  updateMuteNotify->isMuted = muted;
+  CallMessageHandler(updateMuteNotify);
+
+  auto notify = std::make_shared<ConversationCountsNotify>(m_ProfileId);
+  std::vector<int32_t> moved;
+  for (auto it = m_Counts.lower_bound({chat, 0}); it != m_Counts.end() && it->first.first == chat; ++it)
+    if (it->second.known && it->second.sentMuted != CountMuted(chat, it->first.second)) moved.push_back(it->first.second);
+  for (auto topic : moved) notify->counts.push_back(CountEntry(chat, topic));
+  if (!notify->counts.empty()) CallMessageHandler(notify);
+}
+
+void TgChat::Impl::CountScopeMuted(int32_t scope, bool muted)
+{
+  if (m_ScopeMuted[scope] == muted) return;
+  m_ScopeMuted[scope] = muted;
+  std::vector<int64_t> chats;
+  for (const auto& entry : m_Counts)
+    if (!entry.first.second && entry.second.scope == scope && entry.second.useDefaultMute) chats.push_back(entry.first.first);
+  for (auto chat : chats) CountMuteChanged(chat);
+}
+
+// A chat's new unread mention count. When a forum's count drops, a mention in one of its topics was read, and TDLib
+// does not always say which: a mention read on another device moves the forum's count, while its topic's update
+// comes only when TDLib holds that topic's record (ForumTopicManager::on_topic_mention_count_changed). So each of
+// its topics that still counts a mention is asked again.
+void TgChat::Impl::CountChatMentions(int64_t chat, int32_t mentions)
+{
+  const auto found = m_Counts.find({chat, 0});
+  if (found == m_Counts.end() || !found->second.known) return;
+  const int32_t before = found->second.mentions;
+  const bool forum = found->second.forum;
+  if (!CountMentions(chat, 0, mentions)) return;
+  CountSend(chat, 0, 0);
+  if (!forum || mentions >= before) return;
+  std::vector<int32_t> topics;
+  for (auto it = m_Counts.upper_bound({chat, 0}); it != m_Counts.end() && it->first.first == chat; ++it)
+    if (it->second.known && it->second.mentions > 0) topics.push_back(it->first.second);
+  for (auto topic : topics) CountTopicRead(chat, topic);
+}
+
+// Asks Telegram for one forum topic and sends its counts. A failed request leaves the last counts until the next
+// update; there is no retry.
+void TgChat::Impl::CountTopicRead(int64_t chat, int32_t topic)
+{
+  SendQuery(td::td_api::make_object<td::td_api::getForumTopic>(chat, topic), [this, chat, topic](Object object)
+  {
+    if (object->get_id() == td::td_api::forumTopic::ID)
+    {
+      const auto result = td::move_tl_object_as<td::td_api::forumTopic>(object);
+      CountRead(chat, topic, result->unread_count_, result->unread_mention_count_, result->notification_settings_.get());
+      m_Counts[{chat, topic}].readInbox = result->last_read_inbox_message_id_;
+    }
+    CountSend(chat, topic, 0);
+  });
+}
+
+// One job of the own-topics queue: the conversation's newest unread mention or reply, one message, newest first.
+// Returns false when it is no longer wanted, and the queue goes on.
+bool TgChat::Impl::CountReplyPage(int64_t chat, int32_t topic)
+{
+  const auto found = m_Counts.find({chat, topic});
+  if (found == m_Counts.end() || !found->second.replyWanted) return false;
+  auto request = td::td_api::make_object<td::td_api::searchChatMessages>();
+  request->chat_id_ = chat;
+  if (topic) request->topic_id_ = td::td_api::make_object<td::td_api::messageTopicForum>(topic);
+  request->query_ = "";
+  request->from_message_id_ = 0;
+  request->offset_ = 0;
+  request->limit_ = 1;
+  request->filter_ = td::td_api::make_object<td::td_api::searchMessagesFilterUnreadMention>();
+  const uint32_t seq = found->second.replySeq;
+  m_OwnInFlight = true;
+  SendQuery(std::move(request), [this, chat, topic, seq](Object object)
+  {
+    m_OwnInFlight = false;
+    auto& counts = m_Counts[{chat, topic}];
+    // An answer to a search made before the mention count last moved is dropped; the newer search is queued.
+    const bool current = counts.replySeq == seq;
+    if (current) counts.replyWanted = false;
+    if (object->get_id() == td::td_api::foundChatMessages::ID)
+    {
+      auto result = td::move_tl_object_as<td::td_api::foundChatMessages>(object);
+      if (current && !result->messages_.empty() && result->messages_.front())
+      {
+        ChatMessage converted;
+        TdMessageConvert(*result->messages_.front(), converted);
+        const bool attachment = converted.text.empty() && !converted.fileInfo.empty();
+        counts.reply = attachment ? std::string("Attachment") : RichText::Preview(converted.richText, converted.text);
+        RichText::Message decoded;
+        counts.replyNative = !attachment && RichText::Decode(converted.richText, decoded);
+        if (!counts.reply.empty()) CountSend(chat, topic, 0);
+      }
+    }
+    // Any other answer, an error such as a flood wait's 429 included, is dropped, as in OwnPage: no retry, no hold. The
+    // preview stays empty and Duet shows the last message.
+    OwnPump();
+  });
+  return true;
 }
 
 void TgChat::Impl::GetChatHistory(int64_t p_ChatId, int64_t p_FromMsgId, int32_t p_Offset, int32_t p_Limit,

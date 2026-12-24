@@ -42,3 +42,7 @@ Source: PCL-2239, Amelia's request in Donna DM 999 (relayed in Donna CNS b86abd7
 16. Tell Duet, in the picker file it reads, which forum topics are the account's own: topics where it wrote a message, or where a message tags it or replies to it, found from Telegram's search of the whole forum and kept current while Harbor runs, so Duet's ⌘K can list only the account's own topics while nothing is typed. A topic not known yet is listed, so a search that fails or has not finished hides nothing.
 
 Source: PCL-2436, Teren's "go 2" in Duet lead thread 2822 message 14465, choosing that the list holds only his topics, and message 14466, that searching still finds every topic.
+
+17. Tell Duet, in the picker file it reads, what Telegram counts for each chat and forum topic: its unread messages, its unread mentions (Telegram counts a reply to the account's message as a mention), whether it is muted in Telegram, by its own setting or by Telegram's default for its kind of chat or its forum, and the start of its newest unread mention or reply, all kept current from Telegram's own updates while Harbor runs, so Duet can show which chats wait on its user, with no judgment of its own.
+
+Source: PCL-2294, Teren's message 14332 in the Duet lead's thread 2822 (comment a1d88b1b), agreeing that a chat waits on a principal when it is not muted and has an unread reply to them or tag of them, or is their door's chat with anything unread, and his message 14307 there: "if i look at duet telegram mac it gives me a better sense of who needs my attention when i have a moment".

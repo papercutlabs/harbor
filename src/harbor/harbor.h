@@ -39,7 +39,7 @@ public:
   static void KeyDump();
   // Shared-session window: per-view state slot (0 keeps the existing harbor-state file) and the
   // hook that hands the terminal to the session backend once an auth prompt has suspended ncurses.
-  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation);
+  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ListAnswered);
   void SetPicker(const HarborPickerOptions&);
   std::string PickerResult() const;
   void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation, const std::string& p_Message = {});
@@ -101,6 +101,11 @@ private:
     bool person = false, pinned = false;
     // a forum topic Telegram reports closed: left out of the two files Duet reads for ⌘K, still listed in Harbor's own list
     bool closed = false;
+    // What Telegram counts for it, as the backend last sent it (PCL-2294); `counted` is false until a backend that sends
+    // the counts has sent them, and from then on `unread` is set from unreadCount
+    bool counted = false, muted = false, mentionPreviewNative = false;
+    int unreadCount = 0, mentionCount = 0;
+    std::string mentionPreview; // preview of the newest unread mention or reply; empty while not known
     // per-message presentation the user chose: revealed spoilers, expanded quotes
     std::set<std::string> revealed, expanded;
     // messages fetched out of sequence (reply originals, search hits) older than loaded history;
@@ -189,6 +194,7 @@ private:
   std::string m_RestartRegistration, m_RestartStateId, m_RestartDeferred;
   std::string m_DuetStateKey;
   std::string m_BackendGeneration;
+  bool m_BackendListAnswered = true; // the backend says when the window's chat list is answered (0.1.48 or later)
   bool m_ManualRestart = false, m_RestoreBrowse = false;
   void RegisterRestart();
   void UnregisterRestart();

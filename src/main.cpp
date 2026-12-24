@@ -1233,7 +1233,7 @@ static int RunHarborWindow(const std::vector<std::string>& p_BackendArgs, const 
                                                                  attachment.version);
   std::shared_ptr<Ui> ui = std::make_shared<Ui>();
   ui->SetPicker(p_Picker);
-  ui->SetSession(slot, [connection] { connection->Lent(); }, attachment.generation);
+  ui->SetSession(slot, [connection] { connection->Lent(); }, attachment.generation, HarborSession::AnswersChatList(attachment.version));
   if (p_Target.Present()) ui->SetInitialChat(initialProfile, p_Target.conversation, p_Target.message);
   std::function<void(std::shared_ptr<ServiceMessage>)> messageHandler =
     std::bind(&Ui::MessageHandler, std::ref(*ui), std::placeholders::_1);

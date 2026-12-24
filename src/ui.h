@@ -35,7 +35,7 @@ public:
 
   static void RunKeyDump();
   // Harbor shared-session window only (defined in src/harbor/harbor.cpp).
-  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation);
+  void SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ListAnswered);
   void SetPicker(const HarborPickerOptions&);
   std::string PickerResult() const;
   void SetInitialChat(const std::string& p_Profile, const std::string& p_Conversation, const std::string& p_Message = {});

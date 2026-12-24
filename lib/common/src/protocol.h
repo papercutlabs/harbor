@@ -139,6 +139,8 @@ enum MessageType
   ForumTopicStateNotifyType,
   ChatFoldersNotifyType,
   ForumOwnTopicsNotifyType,
+  ConversationCountsNotifyType,
+  ChatListAnsweredNotifyType,
 };
 
 struct ContactInfo
@@ -425,6 +427,7 @@ public:
   virtual MessageType GetMessageType() const { return DeferGetChatDetailsRequestType; }
   std::vector<std::string> chatIds;
   bool isGetTypeOnly = false;
+  bool wholeList = false; // the window's whole chat list, answered by ChatListAnsweredNotify (PCL-2294)
 };
 
 class DeferGetUserDetailsRequest : public RequestMessage
@@ -910,6 +913,42 @@ public:
   std::string chatId;
   bool complete = false;
   std::vector<std::string> topicIds;
+};
+
+// What Telegram counts for one conversation, a chat or a forum topic (PCL-2294): its unread messages, its unread
+// mentions (Telegram counts a reply to the account's message as a mention), whether it is muted, its own setting or,
+// when it uses the default, Telegram's default for its kind of chat or, for a topic, its forum's, and the preview of its
+// newest unread mention or reply, empty while that is not known.
+struct ConversationCounts
+{
+  std::string id;
+  int32_t unread = 0;
+  int32_t mentions = 0;
+  bool muted = false;
+  std::string reply;
+  bool replyNative = false; // reply came from native text and is shown literally
+};
+
+// The Telegram backend sends it with each chat's details and each page of a forum's topics, to the window that asked
+// unless a count changed, and to every window when Telegram reports a change or the newest unread mention's search
+// returns.
+class ConversationCountsNotify : public ServiceMessage
+{
+public:
+  explicit ConversationCountsNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ConversationCountsNotifyType; }
+  std::vector<ConversationCounts> counts;
+};
+
+// The Telegram backend sends it once to the window that asked for its whole chat list, when it has answered that
+// request: every chat's details and every page of each forum's topics, a page that failed included (PCL-2294).
+class ChatListAnsweredNotify : public ServiceMessage
+{
+public:
+  explicit ChatListAnsweredNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ChatListAnsweredNotifyType; }
 };
 
 class UpdateArchivedNotify : public ServiceMessage
