@@ -140,6 +140,7 @@ enum MessageType
   ChatFoldersNotifyType,
   ForumOwnTopicsNotifyType,
   ConversationCountsNotifyType,
+  ChatListAnsweredNotifyType,
 };
 
 struct ContactInfo
@@ -426,6 +427,7 @@ public:
   virtual MessageType GetMessageType() const { return DeferGetChatDetailsRequestType; }
   std::vector<std::string> chatIds;
   bool isGetTypeOnly = false;
+  bool wholeList = false; // the window's whole chat list, answered by ChatListAnsweredNotify (PCL-2294)
 };
 
 class DeferGetUserDetailsRequest : public RequestMessage
@@ -937,6 +939,16 @@ public:
     : ServiceMessage(p_ProfileId) { }
   virtual MessageType GetMessageType() const { return ConversationCountsNotifyType; }
   std::vector<ConversationCounts> counts;
+};
+
+// The Telegram backend sends it once to the window that asked for its whole chat list, when it has answered that
+// request: every chat's details and each forum's first page of topics, a page that failed included (PCL-2294).
+class ChatListAnsweredNotify : public ServiceMessage
+{
+public:
+  explicit ChatListAnsweredNotify(const std::string& p_ProfileId)
+    : ServiceMessage(p_ProfileId) { }
+  virtual MessageType GetMessageType() const { return ChatListAnsweredNotifyType; }
 };
 
 class UpdateArchivedNotify : public ServiceMessage

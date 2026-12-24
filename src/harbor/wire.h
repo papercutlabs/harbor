@@ -567,6 +567,7 @@ inline bool EncodeNotify(const std::shared_ptr<ServiceMessage>& p, std::string& 
       { w.S(c.id); w.I32(c.unread); w.I32(c.mentions); w.B(c.muted); w.S(c.reply); w.B(c.replyNative); }
       break;
     }
+    case ChatListAnsweredNotifyType: break;
     default:
       return false; // not consumed by Harbor windows
   }
@@ -749,6 +750,7 @@ inline std::shared_ptr<ServiceMessage> DecodeNotify(const std::string& in)
       p = n;
       break;
     }
+    case ChatListAnsweredNotifyType: p = std::make_shared<ChatListAnsweredNotify>(profileId); break;
     default:
       return nullptr;
   }

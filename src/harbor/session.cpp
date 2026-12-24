@@ -284,7 +284,9 @@ CompatibleVersions(const std::string& p_Client, const std::string& p_Backend)
   // 0.1.48 appends the ConversationCounts notify: each chat's and topic's unread and unread mention counts, its mute and
   // its newest unread mention's preview, for Duet's Waiting on you (PCL-2294). Every other message keeps the 0.1.47
   // contract. An older backend never sends it, so its windows leave the picker rows' four count fields empty until it
-  // restarts.
+  // restarts. 0.1.48 also appends the ChatListAnswered notify, sent to a window when its whole chat list is answered,
+  // and sends each chat's name with its details. A window on an older backend gets neither, so it writes Duet's picker
+  // file from its first chat list, as before 0.1.48.
   // No general semver range.
   return p_Client == p_Backend ||
          (p_Client == "0.1.23" && p_Backend == "0.1.22") ||
@@ -612,7 +614,7 @@ AcquireSlot(const std::string& p_AppDir)
 }
 
 bool
-SendsChatNames(const std::string& p_Version)
+AnswersChatList(const std::string& p_Version)
 {
   int major = 0, minor = 0, patch = 0;
   char end = 0;
@@ -1038,7 +1040,7 @@ Backend::Handle(std::shared_ptr<ServiceMessage> n)
       case ResolveTelegramLinkNotifyType: case SearchMessagesNotifyType:
       case CallbackQueryAnswerNotifyType: case MessageKeyboardNotifyType: case NewGroupMembersNotifyType:
       case UpdatePinNotifyType: case PersonChatNotifyType: case ForumTopicStateNotifyType: case ChatFoldersNotifyType:
-      case ForumOwnTopicsNotifyType: case ConversationCountsNotifyType:
+      case ForumOwnTopicsNotifyType: case ConversationCountsNotifyType: case ChatListAnsweredNotifyType:
       {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto& peer : m_Peers)

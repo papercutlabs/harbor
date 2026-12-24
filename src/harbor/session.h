@@ -29,8 +29,9 @@ std::string SocketPathProblem(const std::string& p_Path);
 
 // Exact versions plus individually verified client/backend upgrade pairs. This is directional.
 bool CompatibleVersions(const std::string& p_Client, const std::string& p_Backend);
-// Whether a backend sends each chat's name with the chat's details: 0.1.48 or later (PCL-2294).
-bool SendsChatNames(const std::string& p_Version);
+// Whether a backend tells a window when its chat list is answered, and sends each chat's name with the chat's
+// details: 0.1.48 or later (PCL-2294).
+bool AnswersChatList(const std::string& p_Version);
 
 // Read-only, bounded check of an existing same-user session. Empty means absent (including a
 // stale same-user socket) or compatible. Never creates a directory, lock, backend or profile.

@@ -162,7 +162,9 @@ private:
   bool m_IncludeForumTopics = false;
   std::set<std::pair<int64_t, uint64_t>> m_TopicsFetching;
   std::map<std::pair<int64_t, uint64_t>, std::set<std::tuple<int32_t, int64_t, int32_t>>> m_TopicOffsets;
-  void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0, uint64_t requestId = 0);
+  // p_Answered runs once, when the first page has been answered or has failed (PCL-2294).
+  void FetchForumTopics(int64_t chat, std::string title, int32_t date = 0, int64_t message = 0, int32_t topic = 0,
+                        uint64_t requestId = 0, std::function<void()> p_Answered = nullptr);
   // PCL-2436: which forum topics are the account's own, for Duet's ⌘K. A topic is when the account wrote there (a
   // message that is not a service message) or a message there tags it or replies to it. Two Telegram searches per forum
   // find them, the account's own messages and the messages that mention it, paged from the newest message to the start
@@ -810,9 +812,9 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           CallMessageHandler(ChatFoldersState(getChatsRequest->requestId));
 
           auto chats = td::move_tl_object_as<td::td_api::chats>(object);
-          if (chats->chat_ids_.size() == 0) return;
-
           const bool noFilter = getChatsRequest->chatIds.empty();
+          if (chats->chat_ids_.size() == 0 && !noFilter) return;
+
           std::vector<std::string> chatIds;
           std::vector<ChatInfo> chatInfos;
           for (auto chatId : chats->chat_ids_)
@@ -828,6 +830,7 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
             std::make_shared<DeferGetChatDetailsRequest>();
           deferGetChatDetailsRequest->chatIds = chatIds;
           deferGetChatDetailsRequest->requestId = getChatsRequest->requestId;
+          deferGetChatDetailsRequest->wholeList = noFilter;
           SendRequest(deferGetChatDetailsRequest);
         });
       }
@@ -874,6 +877,21 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
         const uint64_t requestId = deferGetChatDetailsRequest->requestId;
         const bool isGetTypeOnly = deferGetChatDetailsRequest->isGetTypeOnly;
         const std::vector<std::string>& chatIds = deferGetChatDetailsRequest->chatIds;
+        // A whole chat list is answered when each chat's details and each forum's first page of topics have been, or
+        // have failed; then the window that asked is told, once, and writes Duet's picker file (PCL-2294). Answers come
+        // on TDLib's thread, so the count is atomic, and the loop holds one share, so an empty list is answered too.
+        std::function<void()> answered;
+        if (deferGetChatDetailsRequest->wholeList)
+        {
+          auto remaining = std::make_shared<std::atomic<size_t>>(chatIds.size() + 1);
+          answered = [this, remaining, requestId]()
+          {
+            if (--*remaining) return;
+            auto done = std::make_shared<ChatListAnsweredNotify>(m_ProfileId);
+            done->requestId = requestId;
+            CallMessageHandler(done);
+          };
+        }
         for (auto& chatId : chatIds)
         {
           Status::Set(m_ProfileId, Status::FlagFetching);
@@ -882,19 +900,24 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
           auto get_chat = td::td_api::make_object<td::td_api::getChat>();
           get_chat->chat_id_ = chatIdNum;
           SendQuery(std::move(get_chat),
-                    [this, chatId, isGetTypeOnly, requestId](Object object)
+                    [this, chatId, isGetTypeOnly, requestId, answered](Object object)
           {
             Status::Clear(m_ProfileId, Status::FlagFetching);
 
             if (object->get_id() == td::td_api::error::ID)
             {
               LOG_WARNING("get chat details failed %s", chatId.c_str());
+              if (answered) answered();
               return;
             }
 
             auto tchat = td::move_tl_object_as<td::td_api::chat>(object);
 
-            if (!tchat) return;
+            if (!tchat)
+            {
+              if (answered) answered();
+              return;
+            }
 
             bool isPerson = false;
             if (tchat->type_->get_id() == td::td_api::chatTypePrivate::ID)
@@ -1015,11 +1038,14 @@ void TgChat::Impl::PerformRequest(std::shared_ptr<RequestMessage> p_RequestMessa
               CallMessageHandler(personChatNotify);
             }
 
-            if (m_IncludeForumTopics && forum) FetchForumTopics(tchat->id_, tchat->title_, 0, 0, 0, requestId);
+            const bool topics = m_IncludeForumTopics && forum;
+            if (topics) FetchForumTopics(tchat->id_, tchat->title_, 0, 0, 0, requestId, answered);
             UpdateLastReadOutboxMessage(tchat->id_, tchat->last_read_outbox_message_id_);
             UpdateLastReadInboxMessage(tchat->id_, tchat->last_read_inbox_message_id_);
+            if (!topics && answered) answered();
           });
         }
+        if (answered) answered();
       }
       break;
 
@@ -4732,19 +4758,24 @@ std::string TgChat::Impl::MessageChatId(const td::td_api::message& message)
   return parent;
 }
 
-void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t date, int64_t message, int32_t topic, uint64_t requestId)
+void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t date, int64_t message, int32_t topic,
+                                    uint64_t requestId, std::function<void()> p_Answered)
 {
   const auto key = std::make_pair(chat, requestId);
   const bool first = !date && !message && !topic;
   if (first) {
-    if (!m_TopicsFetching.insert(key).second) return;
+    // The same pages are already on their way to this window.
+    if (!m_TopicsFetching.insert(key).second) { if (p_Answered) p_Answered(); return; }
     m_TopicOffsets[key].clear();
   }
   if (!m_TopicOffsets[key].insert(std::make_tuple(date, message, topic)).second) { m_TopicsFetching.erase(key); m_TopicOffsets.erase(key); return; }
   auto request = td::td_api::make_object<td::td_api::getForumTopics>(chat, "", date, message, topic, 100);
-  SendQuery(std::move(request), [this, chat, title, key, requestId, first](Object object) {
+  SendQuery(std::move(request), [this, chat, title, key, requestId, first, p_Answered](Object object) {
     if (object->get_id() != td::td_api::forumTopics::ID) {
       m_TopicsFetching.erase(key); m_TopicOffsets.erase(key);
+      // A failed first page, a flood wait included, counts as answered, so the window still writes its list. This read
+      // of the forum ends here: its topics then join as Telegram reports a change to them.
+      if (p_Answered) p_Answered();
       return;
     }
     auto result = td::move_tl_object_as<td::td_api::forumTopics>(object);
@@ -4793,6 +4824,7 @@ void TgChat::Impl::FetchForumTopics(int64_t chat, std::string title, int32_t dat
     // to the window that asked, beside the closed flags. Later changes reach every window when they happen (PCL-2436).
     if (marked) OwnSave();
     if (own && (first || marked)) OwnNotify(chat, marked ? 0 : requestId);
+    if (p_Answered) p_Answered();
     if (!result->topics_.empty() && (result->next_offset_date_ || result->next_offset_message_id_ || result->next_offset_forum_topic_id_))
       FetchForumTopics(chat, title, result->next_offset_date_, result->next_offset_message_id_, result->next_offset_forum_topic_id_, requestId);
     else {

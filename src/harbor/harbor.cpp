@@ -729,13 +729,13 @@ Harbor::SetInitialChat(const std::string& profile, const std::string& conversati
   m_InitialRouteStatus = "Opening requested conversation…";
 }
 void
-Harbor::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ChatNames)
+Harbor::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ListAnswered)
 {
   m_Remote = true;
   m_Slot = p_Slot;
   m_OnAuthSuspended = p_OnAuthSuspended;
   m_BackendGeneration = p_Generation;
-  m_BackendChatNames = p_ChatNames;
+  m_BackendListAnswered = p_ListAnswered;
 }
 std::string
 Harbor::StatePath() const
@@ -1540,16 +1540,10 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
       if (n->success) m_PickerLoaded = true;
       if (n->success && getenv("DUET_HARBOR_CATALOGUE"))
       {
-        // A Telegram window's list counts as loaded once a chat's own row arrives, which the backend sends after the
-        // chat's name (PCL-2294 change round, C1). A topic page alone does not count: one can reach a window before any
-        // of its chats, and the window would write a list of topics only (PCL-2294 Mac proof, check 11).
-        const auto named = [&](const ChatInfo& info) {
-          return !TelegramForum::TopicNumber(info.id) && Name(p, info.id) != info.id;
-        };
-        // An older backend sends no names, so its window counts as loaded on its first chat list, as before 0.1.48.
-        if (p.rfind("Telegram_", 0) != 0 || !m_BackendChatNames ||
-            std::any_of(n->chatInfos.begin(), n->chatInfos.end(), named))
-          m_CatalogueReadyProfiles.insert(p);
+        // A Telegram window on a 0.1.48 backend counts its list as loaded when the backend says it has answered it
+        // (ChatListAnsweredNotify, below), so a float or a restarted pane writes no part of its list (PCL-2294). Any
+        // other window counts it as loaded on its first chat list, as before 0.1.48.
+        if (p.rfind("Telegram_", 0) != 0 || !m_BackendListAnswered) m_CatalogueReadyProfiles.insert(p);
         m_ConversationCatalogueDirty = true;
       }
       if (!m_InitialChat.empty())
@@ -1917,6 +1911,16 @@ Harbor::Event(std::shared_ptr<ServiceMessage> e)
         c.mentionPreview = counts.reply;
         c.mentionPreviewNative = counts.replyNative;
         if (getenv("DUET_HARBOR_CATALOGUE")) m_ConversationCatalogueDirty = true;
+      }
+      break;
+    }
+    case ChatListAnsweredNotifyType:
+    {
+      // Every chat of this window's list, and each forum's first page of topics, has reached it (PCL-2294).
+      if (getenv("DUET_HARBOR_CATALOGUE"))
+      {
+        m_CatalogueReadyProfiles.insert(p);
+        m_ConversationCatalogueDirty = true;
       }
       break;
     }
@@ -6913,9 +6917,9 @@ Ui::MessageHandler(std::shared_ptr<ServiceMessage> e)
   m_Harbor->Receive(e);
 }
 void
-Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ChatNames)
+Ui::SetSession(int p_Slot, std::function<void()> p_OnAuthSuspended, const std::string& p_Generation, bool p_ListAnswered)
 {
-  m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation, p_ChatNames);
+  m_Harbor->SetSession(p_Slot, p_OnAuthSuspended, p_Generation, p_ListAnswered);
 }
 void
 Ui::SetPicker(const HarborPickerOptions& picker) { m_Harbor->SetPicker(picker); }
